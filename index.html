@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="color-scheme" content="light dark" />
+    <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
+    <meta name="theme-color" content="#11161C" media="(prefers-color-scheme: dark)" />
+    <title>GhostChat — Ephemeral End-to-End Encrypted Messaging</title>
+    <meta
+      name="description"
+      content="Private, disposable one-on-one conversations with AES-256-GCM end-to-end encryption. No accounts, no message history, no tracking."
+    />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content="GhostChat — Private Ephemeral Messaging" />
+    <meta
+      property="og:description"
+      content="Create a private encrypted chat room in one click. Share the link, talk securely, and leave without a trace."
+    />
+    <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
+    <script>
+      (function () {
+        try {
+          var saved = localStorage.getItem('ghostchat-theme');
+          var theme = saved === 'dark' || saved === 'light'
+            ? saved
+            : (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+          document.documentElement.classList.toggle('dark', theme === 'dark');
+          document.documentElement.dataset.theme = theme;
+        } catch (e) {}
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

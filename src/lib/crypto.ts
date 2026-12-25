@@ -1,0 +1,114 @@
+import type { EncryptedEnvelope, WirePayload } from '../types/chat';
+
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+}
+
+function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/');
+  const padLength = (4 - (padded.length % 4)) % 4;
+  const binary = atob(padded + '='.repeat(padLength));
+  const buffer = new ArrayBuffer(binary.length);
+  const bytes = new Uint8Array(buffer);
+  for (let i = 0; i < binary.length; i += 1) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  return bytes;
+}
+
+export function isWebCryptoAvailable(): boolean {
+  return typeof crypto !== 'undefined' && typeof crypto.subtle !== 'undefined';
+}
+
+export async function generateRoomKey(): Promise<{ key: CryptoKey; keyString: string }> {
+  const key = await crypto.subtle.generateKey(
+    { name: 'AES-GCM', length: 256 },
+    true,
+    ['encrypt', 'decrypt']
+  );
+  const raw = await crypto.subtle.exportKey('raw', key);
+  return { key, keyString: bytesToBase64Url(new Uint8Array(raw)) };
+}
+
+export async function importRoomKey(keyString: string): Promise<CryptoKey> {
+  const raw = base64UrlToBytes(keyString);
+  if (raw.byteLength !== 32) {
+    throw new Error('Invalid encryption key length.');
+  }
+  return crypto.subtle.importKey('raw', raw, { name: 'AES-GCM', length: 256 }, true, [
+    'encrypt',
+    'decrypt',
+  ]);
+}
+
+export async function computeKeyFingerprint(keyString: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`ghostchat:${keyString}`));
+  const bytes = new Uint8Array(digest);
+  const groups: string[] = [];
+  for (let i = 0; i < 8; i += 2) {
+    const pair = bytes[i].toString(16).padStart(2, '0') + bytes[i + 1].toString(16).padStart(2, '0');
+    groups.push(pair.toUpperCase());
+  }
+  return groups.join(' · ');
+}
+
+export async function encryptPayload(
+  key: CryptoKey,
+  roomId: string,
+  from: string,
+  payload: WirePayload
+): Promise<EncryptedEnvelope> {
+  const ivBuffer = new ArrayBuffer(12);
+  const iv = new Uint8Array(ivBuffer);
+  crypto.getRandomValues(iv);
+  const plaintext = encoder.encode(JSON.stringify(payload));
+  const encrypted = await crypto.subtle.encrypt(
+    { name: 'AES-GCM', iv, additionalData: encoder.encode(roomId) },
+    key,
+    plaintext
+  );
+  return {
+    roomId,
+    from,
+    iv: bytesToBase64Url(iv),
+    ciphertext: bytesToBase64Url(new Uint8Array(encrypted)),
+  };
+}
+
+export async function decryptPayload(
+  key: CryptoKey,
+  envelope: EncryptedEnvelope
+): Promise<WirePayload> {
+  const iv = base64UrlToBytes(envelope.iv);
+  const ciphertext = base64UrlToBytes(envelope.ciphertext);
+  const decrypted = await crypto.subtle.decrypt(
+    { name: 'AES-GCM', iv, additionalData: encoder.encode(envelope.roomId) },
+    key,
+    ciphertext
+  );
+  return JSON.parse(decoder.decode(decrypted)) as WirePayload;
+}
+
+export function generateId(prefix = 'id'): string {
+  const bytes = new Uint8Array(9);
+  crypto.getRandomValues(bytes);
+  return `${prefix}_${bytesToBase64Url(bytes)}`;
+}
+
+export function generateRoomCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let raw = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    raw += alphabet[bytes[i] % alphabet.length];
+  }
+  return `${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
+}

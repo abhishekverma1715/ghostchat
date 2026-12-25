@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import type {
   ChatMessage,
@@ -18,6 +18,7 @@ interface ChatLayoutProps {
   session: SessionInfo;
   self: Participant;
   peer: Participant | null;
+  peerCount: number;
   messages: ChatMessage[];
   connectionState: ConnectionState;
   relayStatus: RelayStatus;
@@ -40,6 +41,7 @@ export function ChatLayout({
   session,
   self,
   peer,
+  peerCount,
   messages,
   connectionState,
   relayStatus,
@@ -58,13 +60,46 @@ export function ChatLayout({
   onCopied,
 }: ChatLayoutProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [viewportStyle, setViewportStyle] = useState<{ height: string; top: string } | undefined>(
+    undefined
+  );
   const drawerRef = useRef<HTMLDivElement>(null);
   useFocusTrap(drawerRef, drawerOpen, () => setDrawerOpen(false));
+
+  // Keep mobile header pinned and composer right above the soft keyboard on iOS/Android
+  useEffect(() => {
+    const vv = window.visualViewport;
+    if (!vv) return;
+
+    const updateViewport = () => {
+      const isKeyboardOpen = window.innerHeight - vv.height > 120;
+      if (isKeyboardOpen) {
+        setViewportStyle({
+          height: `${Math.round(vv.height)}px`,
+          top: `${Math.round(vv.offsetTop)}px`,
+        });
+      } else {
+        setViewportStyle(undefined);
+      }
+    };
+
+    vv.addEventListener('resize', updateViewport);
+    vv.addEventListener('scroll', updateViewport);
+    return () => {
+      vv.removeEventListener('resize', updateViewport);
+      vv.removeEventListener('scroll', updateViewport);
+    };
+  }, []);
 
   const userMessageCount = messages.filter((m) => m.kind === 'text').length;
 
   return (
-    <div className="h-dvh w-full flex overflow-hidden bg-[var(--bg-app)]">
+    <div
+      style={viewportStyle}
+      className={`fixed inset-x-0 flex overflow-hidden bg-[var(--bg-app)] ${
+        viewportStyle ? '' : 'top-0 bottom-0'
+      }`}
+    >
       {/* Desktop / Tablet Persistent Left Sidebar */}
       <div className="hidden md:flex h-full shrink-0">
         <ChatSidebar
@@ -141,6 +176,7 @@ export function ChatLayout({
           messages={messages}
           selfId={self.id}
           peerName={peer?.name ?? 'Participant'}
+          showSenderNames={peerCount > 1}
           peerTyping={peerTyping}
           connectionState={connectionState}
           inviteUrl={session.inviteUrl}

@@ -18,7 +18,7 @@ export function useToast() {
   const showToast = useCallback(
     (message: string, tone: ToastItem['tone'] = 'default', durationMs = 2800) => {
       const id = generateId('tst');
-      setToasts((prev) => [...prev.slice(-2), { id, message, tone }]);
+      setToasts([{ id, message, tone }]);
       const timer = window.setTimeout(() => {
         dismissToast(id);
       }, durationMs);

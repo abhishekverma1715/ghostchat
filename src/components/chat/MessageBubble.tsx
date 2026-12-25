@@ -10,6 +10,7 @@ interface MessageBubbleProps {
   message: ChatMessage;
   selfId: string;
   isFirstInGroup: boolean;
+  showSenderName?: boolean;
   isHighlighted: boolean;
   onReply: (ref: ReplyReference) => void;
   onReact: (messageId: string, emoji: string) => void;
@@ -21,6 +22,7 @@ export function MessageBubble({
   message,
   selfId,
   isFirstInGroup,
+  showSenderName = false,
   isHighlighted,
   onReply,
   onReact,
@@ -204,6 +206,13 @@ export function MessageBubble({
                 )
           )}
         >
+          {/* Optional sender label when multiple participants share the link */}
+          {!isOutgoing && showSenderName && (
+            <div className="mb-0.5 text-[11.5px] font-semibold text-[var(--accent)] leading-tight truncate">
+              {message.senderName}
+            </div>
+          )}
+
           {/* Reply quote preview */}
           {message.replyTo && (
             <button

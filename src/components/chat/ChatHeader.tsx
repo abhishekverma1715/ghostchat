@@ -29,7 +29,7 @@ export function ChatHeader({
   const avatarColor = peer?.avatarColor ?? '#64748B';
 
   return (
-    <header className="shrink-0 h-[58px] px-2.5 sm:px-4 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)]">
+    <header className="relative z-10 shrink-0 h-[58px] px-2.5 sm:px-4 flex items-center justify-between gap-2 border-b border-[var(--border)] bg-[var(--bg-surface)]">
       {/* Left: Back (mobile) + Avatar + Peer info */}
       <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0">
         <button

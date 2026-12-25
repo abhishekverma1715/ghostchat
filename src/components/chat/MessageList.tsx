@@ -10,6 +10,7 @@ interface MessageListProps {
   messages: ChatMessage[];
   selfId: string;
   peerName: string;
+  showSenderNames?: boolean;
   peerTyping: boolean;
   connectionState: ConnectionState;
   inviteUrl: string;
@@ -25,6 +26,7 @@ export function MessageList({
   messages,
   selfId,
   peerName,
+  showSenderNames = false,
   peerTyping,
   connectionState,
   inviteUrl,
@@ -103,9 +105,14 @@ export function MessageList({
         role="log"
         aria-live="polite"
         aria-label="Conversation messages"
-        className="h-full overflow-y-auto chat-scroll px-3 sm:px-5 lg:px-8 pt-6 pb-4"
+        className="h-full overflow-y-auto overscroll-contain chat-scroll px-3 sm:px-5 lg:px-8 pt-4 pb-3"
       >
         <div className="mx-auto max-w-3xl flex flex-col min-h-full">
+          {/* Spacer pushes short conversations cleanly to the bottom like WhatsApp */}
+          {(hasTextMessages || peerTyping) && (
+            <div className="flex-1 min-h-[12px]" aria-hidden="true" />
+          )}
+
           {messages.map((message, index) => {
             const prev = messages[index - 1];
             const showDate =
@@ -153,6 +160,7 @@ export function MessageList({
                   message={message}
                   selfId={selfId}
                   isFirstInGroup={isFirstInGroup}
+                  showSenderName={showSenderNames && isFirstInGroup}
                   isHighlighted={highlightedId === message.id}
                   onReply={onReply}
                   onReact={onReact}
@@ -164,12 +172,14 @@ export function MessageList({
           })}
 
           {connectionState === 'waiting' && !hasTextMessages && (
-            <WaitingBanner
-              inviteUrl={inviteUrl}
-              onOpenInvite={onOpenInvite}
-              onStartDemoPeer={onStartDemoPeer}
-              onCopied={onCopied}
-            />
+            <div className="my-auto">
+              <WaitingBanner
+                inviteUrl={inviteUrl}
+                onOpenInvite={onOpenInvite}
+                onStartDemoPeer={onStartDemoPeer}
+                onCopied={onCopied}
+              />
+            </div>
           )}
 
           {peerTyping && (

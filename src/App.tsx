@@ -71,6 +71,7 @@ export function App() {
           session={chat.session}
           self={chat.self}
           peer={chat.peer}
+          peerCount={chat.peerCount}
           messages={chat.messages}
           connectionState={chat.connectionState}
           relayStatus={chat.relayStatus}

@@ -73,6 +73,7 @@ export function App() {
           peer={chat.peer}
           messages={chat.messages}
           connectionState={chat.connectionState}
+          relayStatus={chat.relayStatus}
           peerTyping={chat.peerTyping}
           replyTarget={chat.replyTarget}
           theme={theme}

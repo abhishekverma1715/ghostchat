@@ -1,5 +1,5 @@
 import { ArrowLeft, Info, LogOut, UserPlus } from 'lucide-react';
-import type { ConnectionState, Participant } from '../../types/chat';
+import type { ConnectionState, Participant, RelayStatus } from '../../types/chat';
 import { ConnectionStatus } from './ConnectionStatus';
 import { EncryptionBadge } from './EncryptionBadge';
 
@@ -7,6 +7,7 @@ interface ChatHeaderProps {
   peer: Participant | null;
   roomId: string;
   connectionState: ConnectionState;
+  relayStatus: RelayStatus;
   peerTyping: boolean;
   onOpenInfo: () => void;
   onOpenInvite: () => void;
@@ -17,6 +18,7 @@ export function ChatHeader({
   peer,
   roomId,
   connectionState,
+  relayStatus,
   peerTyping,
   onOpenInfo,
   onOpenInvite,
@@ -68,6 +70,7 @@ export function ChatHeader({
             </div>
             <ConnectionStatus
               state={connectionState}
+              relayStatus={relayStatus}
               peerOnline={peer?.online}
               isTyping={peerTyping}
               compact

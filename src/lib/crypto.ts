@@ -23,6 +23,14 @@ function base64UrlToBytes(input: string): Uint8Array<ArrayBuffer> {
   return bytes;
 }
 
+function bytesToHex(bytes: Uint8Array): string {
+  let hex = '';
+  for (let i = 0; i < bytes.length; i += 1) {
+    hex += bytes[i].toString(16).padStart(2, '0');
+  }
+  return hex;
+}
+
 export function isWebCryptoAvailable(): boolean {
   return typeof crypto !== 'undefined' && typeof crypto.subtle !== 'undefined';
 }
@@ -59,10 +67,21 @@ export async function computeKeyFingerprint(keyString: string): Promise<string> 
   return groups.join(' · ');
 }
 
+/**
+ * Derives an opaque, unguessable relay topic from roomId + room key.
+ * Relays never learn the room ID or encryption key.
+ */
+export async function deriveRelayTopic(roomId: string, keyString: string): Promise<string> {
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    encoder.encode(`ghostchat:relay:v1:${roomId}:${keyString}`)
+  );
+  return `gc/v1/${bytesToHex(new Uint8Array(digest))}`;
+}
+
 export async function encryptPayload(
   key: CryptoKey,
-  roomId: string,
-  from: string,
+  roomIdBytes: Uint8Array<ArrayBuffer>,
   payload: WirePayload
 ): Promise<EncryptedEnvelope> {
   const ivBuffer = new ArrayBuffer(12);
@@ -70,30 +89,37 @@ export async function encryptPayload(
   crypto.getRandomValues(iv);
   const plaintext = encoder.encode(JSON.stringify(payload));
   const encrypted = await crypto.subtle.encrypt(
-    { name: 'AES-GCM', iv, additionalData: encoder.encode(roomId) },
+    { name: 'AES-GCM', iv, additionalData: roomIdBytes },
     key,
     plaintext
   );
   return {
-    roomId,
-    from,
-    iv: bytesToBase64Url(iv),
-    ciphertext: bytesToBase64Url(new Uint8Array(encrypted)),
+    i: bytesToBase64Url(iv),
+    c: bytesToBase64Url(new Uint8Array(encrypted)),
   };
 }
 
 export async function decryptPayload(
   key: CryptoKey,
+  roomIdBytes: Uint8Array<ArrayBuffer>,
   envelope: EncryptedEnvelope
 ): Promise<WirePayload> {
-  const iv = base64UrlToBytes(envelope.iv);
-  const ciphertext = base64UrlToBytes(envelope.ciphertext);
+  const iv = base64UrlToBytes(envelope.i);
+  const ciphertext = base64UrlToBytes(envelope.c);
   const decrypted = await crypto.subtle.decrypt(
-    { name: 'AES-GCM', iv, additionalData: encoder.encode(envelope.roomId) },
+    { name: 'AES-GCM', iv, additionalData: roomIdBytes },
     key,
     ciphertext
   );
   return JSON.parse(decoder.decode(decrypted)) as WirePayload;
+}
+
+export function encodeRoomIdAad(roomId: string): Uint8Array<ArrayBuffer> {
+  const encoded = encoder.encode(roomId);
+  const buffer = new ArrayBuffer(encoded.byteLength);
+  const copy = new Uint8Array(buffer);
+  copy.set(encoded);
+  return copy;
 }
 
 export function generateId(prefix = 'id'): string {

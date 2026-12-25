@@ -44,8 +44,8 @@ export function WaitingBanner({
         Waiting for the other participant
       </h2>
       <p className="mt-1.5 text-[13px] leading-relaxed text-[var(--text-secondary)]">
-        Share your invite link so they can join this encrypted session. Opening it in a
-        second browser tab also connects immediately.
+        Share your invite link with the other person on any device or browser. As soon as
+        they open it, both ends connect over an encrypted real-time channel.
       </p>
 
       <div className="mt-4 flex flex-wrap items-center justify-center gap-2">

@@ -130,7 +130,8 @@ export function InviteLinkDialog({
             <span className="font-medium text-[var(--text-primary)]">Key fingerprint: </span>
             <span className="font-mono text-[11px] tabular-nums">{session.fingerprint}</span>
             <p className="mt-1 text-[var(--text-muted)]">
-              To test live cross-tab encryption locally, open the link in a second browser tab.
+              Open this link on any phone, laptop, or second browser tab to connect
+              instantly — all messages are encrypted before leaving your device.
             </p>
           </div>
         </div>

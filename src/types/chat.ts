@@ -12,6 +12,8 @@ export type ConnectionState =
   | 'reconnecting'
   | 'ended';
 
+export type RelayStatus = 'connecting' | 'online' | 'offline';
+
 export interface Participant {
   id: string;
   name: string;
@@ -81,6 +83,11 @@ export type WirePayload =
       sentAt: number;
     }
   | {
+      type: 'heartbeat';
+      senderId: string;
+      sentAt: number;
+    }
+  | {
       type: 'message';
       messageId: string;
       senderId: string;
@@ -116,9 +123,12 @@ export type WirePayload =
       senderName: string;
     };
 
+/**
+ * Zero-metadata encrypted envelope carried over relays.
+ * `i` = 96-bit base64url AES-GCM IV (also used for O(1) dedup / self-echo drop)
+ * `c` = base64url AES-GCM ciphertext + 128-bit auth tag
+ */
 export interface EncryptedEnvelope {
-  roomId: string;
-  from: string;
-  iv: string;
-  ciphertext: string;
+  i: string;
+  c: string;
 }

@@ -14,6 +14,7 @@ import {
 import type {
   ConnectionState,
   Participant,
+  RelayStatus,
   SessionInfo,
   ThemeMode,
 } from '../../types/chat';
@@ -29,6 +30,7 @@ interface ChatSidebarProps {
   self: Participant;
   peer: Participant | null;
   connectionState: ConnectionState;
+  relayStatus: RelayStatus;
   peerTyping: boolean;
   messageCount: number;
   theme: ThemeMode;
@@ -44,6 +46,7 @@ export function ChatSidebar({
   self,
   peer,
   connectionState,
+  relayStatus,
   peerTyping,
   messageCount,
   theme,
@@ -184,6 +187,7 @@ export function ChatSidebar({
               </div>
               <ConnectionStatus
                 state={connectionState}
+                relayStatus={relayStatus}
                 peerOnline={peer?.online}
                 isTyping={peerTyping}
                 compact
@@ -277,6 +281,32 @@ export function ChatSidebar({
                 <span>Messages</span>
               </dt>
               <dd className="text-[var(--text-primary)] tabular-nums">{messageCount}</dd>
+            </div>
+            <div className="flex items-center justify-between gap-2">
+              <dt className="text-[var(--text-muted)]">Relay</dt>
+              <dd className="flex items-center gap-1.5 text-[var(--text-primary)]">
+                <span
+                  className={`h-1.5 w-1.5 rounded-full ${
+                    session.demoMode
+                      ? 'bg-[var(--warning)]'
+                      : relayStatus === 'online'
+                        ? 'bg-[var(--online)]'
+                        : relayStatus === 'offline'
+                          ? 'bg-[var(--danger)]'
+                          : 'bg-[var(--warning)]'
+                  }`}
+                  aria-hidden="true"
+                />
+                <span>
+                  {session.demoMode
+                    ? 'Local preview'
+                    : relayStatus === 'online'
+                      ? 'Connected'
+                      : relayStatus === 'offline'
+                        ? 'Reconnecting'
+                        : 'Connecting'}
+                </span>
+              </dd>
             </div>
           </dl>
         </section>

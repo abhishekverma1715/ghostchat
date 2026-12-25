@@ -5,6 +5,7 @@ import type {
   ConnectionState,
   MessageReaction,
   Participant,
+  RelayStatus,
   ReplyReference,
   SessionEndedSummary,
   SessionInfo,
@@ -20,8 +21,13 @@ import {
 } from '../lib/crypto';
 import { createParticipant } from '../lib/identity';
 import { buildInviteUrl, clearRoomHash, parseRoomFromHash, setRoomHash } from '../lib/roomUrl';
-import { createBroadcastTransport, type EncryptedTransport } from '../services/channel';
+import { createHybridTransport, type EncryptedTransport } from '../services/channel';
 import { createDemoPeer, type DemoPeerController } from '../services/demoPeer';
+
+const HELLO_RETRY_INTERVAL_MS = 2500;
+const HEARTBEAT_INTERVAL_MS = 15_000;
+const PEER_STALE_TIMEOUT_MS = 45_000;
+const MAX_MESSAGE_LENGTH = 8000;
 
 function toggleReactionList(
   reactions: MessageReaction[],
@@ -56,6 +62,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
   const [peer, setPeer] = useState<Participant | null>(null);
   const [messages, setMessages] = useState<ChatMessage[]>([]);
   const [connectionState, setConnectionState] = useState<ConnectionState>('initializing');
+  const [relayStatus, setRelayStatus] = useState<RelayStatus>('connecting');
   const [peerTyping, setPeerTyping] = useState(false);
   const [replyTarget, setReplyTarget] = useState<ReplyReference | null>(null);
   const [endedSummary, setEndedSummary] = useState<SessionEndedSummary | null>(null);
@@ -66,17 +73,38 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
   const demoPeerRef = useRef<DemoPeerController | null>(null);
   const sessionRef = useRef<SessionInfo | null>(null);
   const selfRef = useRef<Participant | null>(null);
+  const peerRef = useRef<Participant | null>(null);
   const messagesRef = useRef<ChatMessage[]>([]);
+  const connectionStateRef = useRef<ConnectionState>('initializing');
+  const typingActiveRef = useRef(false);
   const typingTimeoutRef = useRef<number | null>(null);
   const peerTypingTimeoutRef = useRef<number | null>(null);
+  const helloIntervalRef = useRef<number | null>(null);
+  const heartbeatIntervalRef = useRef<number | null>(null);
   const lastTypingSentRef = useRef(0);
   const autoHashCheckedRef = useRef(false);
+  const sessionGenRef = useRef(0);
 
   sessionRef.current = session;
   selfRef.current = self;
+  peerRef.current = peer;
   messagesRef.current = messages;
+  connectionStateRef.current = connectionState;
+
+  const stopPresenceTimers = useCallback(() => {
+    if (helloIntervalRef.current !== null) {
+      window.clearInterval(helloIntervalRef.current);
+      helloIntervalRef.current = null;
+    }
+    if (heartbeatIntervalRef.current !== null) {
+      window.clearInterval(heartbeatIntervalRef.current);
+      heartbeatIntervalRef.current = null;
+    }
+  }, []);
 
   const teardownConnections = useCallback(() => {
+    sessionGenRef.current += 1;
+    stopPresenceTimers();
     if (typingTimeoutRef.current !== null) {
       window.clearTimeout(typingTimeoutRef.current);
       typingTimeoutRef.current = null;
@@ -85,12 +113,14 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
       window.clearTimeout(peerTypingTimeoutRef.current);
       peerTypingTimeoutRef.current = null;
     }
+    typingActiveRef.current = false;
     demoPeerRef.current?.dispose();
     demoPeerRef.current = null;
     transportRef.current?.close();
     transportRef.current = null;
     keyRef.current = null;
-  }, []);
+    peerRef.current = null;
+  }, [stopPresenceTimers]);
 
   const appendSystemMessage = useCallback((text: string) => {
     const sysMsg: ChatMessage = {
@@ -116,6 +146,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
       setPeerTyping(false);
       setReplyTarget(null);
       setConnectionState('ended');
+      setRelayStatus('offline');
       setShowInviteOnEnter(false);
       setEndedSummary({
         roomId: currentSession?.roomId ?? '—',
@@ -142,6 +173,30 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
     );
   }, []);
 
+  const markPeerOnline = useCallback(
+    (incomingPeer: Participant, announceText: string) => {
+      const prev = peerRef.current;
+      const isNewPeer = !prev || prev.id !== incomingPeer.id;
+      const cameBackOnline = Boolean(prev && prev.id === incomingPeer.id && !prev.online);
+      const updated: Participant = {
+        ...incomingPeer,
+        online: true,
+        lastSeen: Date.now(),
+      };
+      peerRef.current = updated;
+      setPeer(updated);
+      setConnectionState('connected');
+
+      if (isNewPeer) {
+        appendSystemMessage(announceText);
+        onNotify(`${incomingPeer.name} connected`, 'success');
+      } else if (cameBackOnline) {
+        onNotify(`${incomingPeer.name} is back online`, 'success');
+      }
+    },
+    [appendSystemMessage, onNotify]
+  );
+
   const handleIncomingPayload = useCallback(
     (payload: WirePayload) => {
       const currentSelf = selfRef.current;
@@ -149,14 +204,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
 
       switch (payload.type) {
         case 'hello': {
-          setPeer((prev) => {
-            if (!prev || prev.id !== payload.sender.id) {
-              appendSystemMessage(`${payload.sender.name} joined the encrypted chat.`);
-              onNotify(`${payload.sender.name} connected`, 'success');
-            }
-            return { ...payload.sender, online: true, lastSeen: Date.now() };
-          });
-          setConnectionState('connected');
+          markPeerOnline(payload.sender, `${payload.sender.name} joined the encrypted chat.`);
           if (!demoPeerRef.current) {
             void transportRef.current?.send({
               type: 'hello_ack',
@@ -167,18 +215,28 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
           break;
         }
         case 'hello_ack': {
-          setPeer((prev) => {
-            if (!prev || prev.id !== payload.sender.id) {
-              appendSystemMessage(`${payload.sender.name} is online.`);
-              onNotify(`Connected with ${payload.sender.name}`, 'success');
+          markPeerOnline(payload.sender, `${payload.sender.name} is online.`);
+          break;
+        }
+        case 'heartbeat': {
+          const currentPeer = peerRef.current;
+          if (currentPeer && currentPeer.id === payload.senderId) {
+            const updated = { ...currentPeer, online: true, lastSeen: Date.now() };
+            peerRef.current = updated;
+            setPeer(updated);
+            if (connectionStateRef.current !== 'connected') {
+              setConnectionState('connected');
             }
-            return { ...payload.sender, online: true, lastSeen: Date.now() };
-          });
-          setConnectionState('connected');
+          }
           break;
         }
         case 'message': {
           setPeerTyping(false);
+          if (peerTypingTimeoutRef.current !== null) {
+            window.clearTimeout(peerTypingTimeoutRef.current);
+            peerTypingTimeoutRef.current = null;
+          }
+
           const resolvedReply = payload.replyTo
             ? {
                 ...payload.replyTo,
@@ -209,24 +267,27 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
             return [...prev, incoming];
           });
 
-          setPeer((prev) =>
-            prev ? { ...prev, online: true, lastSeen: Date.now() } : prev
-          );
+          const currentPeer = peerRef.current;
+          if (currentPeer && currentPeer.id === payload.senderId) {
+            const updated = { ...currentPeer, online: true, lastSeen: Date.now() };
+            peerRef.current = updated;
+            setPeer(updated);
+          }
 
           if (!demoPeerRef.current) {
-            void transportRef.current?.send({
-              type: 'delivered',
-              messageId: payload.messageId,
-              senderId: currentSelf.id,
-            });
+            // Instant 0ms delivery and read acknowledgment
             if (document.visibilityState === 'visible') {
-              window.setTimeout(() => {
-                void transportRef.current?.send({
-                  type: 'read',
-                  messageIds: [payload.messageId],
-                  senderId: currentSelf.id,
-                });
-              }, 350);
+              void transportRef.current?.send({
+                type: 'read',
+                messageIds: [payload.messageId],
+                senderId: currentSelf.id,
+              });
+            } else {
+              void transportRef.current?.send({
+                type: 'delivered',
+                messageId: payload.messageId,
+                senderId: currentSelf.id,
+              });
             }
           }
           break;
@@ -282,8 +343,18 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
         }
       }
     },
-    [appendSystemMessage, finalizeSession, markMessagesRead, onNotify]
+    [finalizeSession, markMessagesRead, markPeerOnline, onNotify]
   );
+
+  const sendHello = useCallback(() => {
+    const currentSelf = selfRef.current;
+    if (!currentSelf || demoPeerRef.current || !transportRef.current) return;
+    void transportRef.current.send({
+      type: 'hello',
+      sender: currentSelf,
+      sentAt: Date.now(),
+    });
+  }, []);
 
   const initSession = useCallback(
     async (options: {
@@ -295,12 +366,16 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
       autoOpenInvite?: boolean;
     }) => {
       teardownConnections();
+      const myGen = sessionGenRef.current;
 
       const fingerprint = await computeKeyFingerprint(options.keyString);
+      if (sessionGenRef.current !== myGen) return;
+
       const localParticipant = createParticipant(options.displayName);
       const inviteUrl = buildInviteUrl(options.roomId, options.keyString);
 
       keyRef.current = options.key;
+      selfRef.current = localParticipant;
       setRoomHash(options.roomId, options.keyString);
 
       const nextSession: SessionInfo = {
@@ -320,6 +395,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
       setReplyTarget(null);
       setPeerTyping(false);
       setConnectionState('waiting');
+      setRelayStatus('connecting');
       setShowInviteOnEnter(Boolean(options.autoOpenInvite));
       setMessages([
         {
@@ -334,24 +410,63 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
       ]);
       setView('chat');
 
-      const transport = createBroadcastTransport(
-        options.roomId,
-        localParticipant.id,
-        options.key,
-        handleIncomingPayload,
-        () => {
+      const transport = await createHybridTransport({
+        roomId: options.roomId,
+        keyString: options.keyString,
+        participantId: localParticipant.id,
+        key: options.key,
+        onMessage: handleIncomingPayload,
+        onRelayStatusChange: (status) => {
+          if (sessionGenRef.current !== myGen) return;
+          setRelayStatus(status);
+          if (status === 'online') {
+            sendHello();
+          }
+        },
+        onDecryptError: () => {
           onNotify('Ignored unreadable message with mismatched key.', 'warning');
-        }
-      );
-      transportRef.current = transport;
-
-      void transport.send({
-        type: 'hello',
-        sender: localParticipant,
-        sentAt: Date.now(),
+        },
       });
+
+      if (sessionGenRef.current !== myGen) {
+        transport.close();
+        return;
+      }
+
+      transportRef.current = transport;
+      sendHello();
+
+      // Periodic handshake while waiting for peer (handles join order & brief blips)
+      helloIntervalRef.current = window.setInterval(() => {
+        if (demoPeerRef.current || !selfRef.current) return;
+        const currentPeer = peerRef.current;
+        if (!currentPeer || !currentPeer.online) {
+          sendHello();
+        }
+      }, HELLO_RETRY_INTERVAL_MS);
+
+      // Periodic heartbeat + stale peer detection (never drops room on quick screen lock)
+      heartbeatIntervalRef.current = window.setInterval(() => {
+        if (demoPeerRef.current || !selfRef.current || !transportRef.current) return;
+        const currentPeer = peerRef.current;
+        if (currentPeer) {
+          void transportRef.current.send({
+            type: 'heartbeat',
+            senderId: selfRef.current.id,
+            sentAt: Date.now(),
+          });
+          if (
+            currentPeer.online &&
+            Date.now() - currentPeer.lastSeen > PEER_STALE_TIMEOUT_MS
+          ) {
+            const offlinePeer = { ...currentPeer, online: false };
+            peerRef.current = offlinePeer;
+            setPeer(offlinePeer);
+          }
+        }
+      }, HEARTBEAT_INTERVAL_MS);
     },
-    [handleIncomingPayload, onNotify, teardownConnections]
+    [handleIncomingPayload, onNotify, sendHello, teardownConnections]
   );
 
   const createRoom = useCallback(
@@ -401,12 +516,13 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
 
   const startDemoPeer = useCallback(() => {
     if (demoPeerRef.current || !sessionRef.current) return;
+    stopPresenceTimers();
     setConnectionState('connecting');
     const controller = createDemoPeer(handleIncomingPayload);
     demoPeerRef.current = controller;
     setSession((prev) => (prev ? { ...prev, demoMode: true } : prev));
     controller.start();
-  }, [handleIncomingPayload]);
+  }, [handleIncomingPayload, stopPresenceTimers]);
 
   const sendMessage = useCallback(
     (rawText: string) => {
@@ -414,10 +530,16 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
       const currentSelf = selfRef.current;
       if (!text || !currentSelf) return;
 
+      if (text.length > MAX_MESSAGE_LENGTH) {
+        onNotify(`Messages are limited to ${MAX_MESSAGE_LENGTH.toLocaleString()} characters.`, 'warning');
+        return;
+      }
+
       const messageId = generateId('msg');
       const timestamp = Date.now();
       const replyTo = replyTarget ?? undefined;
 
+      // Instant optimistic local render (0ms)
       const newMessage: ChatMessage = {
         id: messageId,
         kind: 'text',
@@ -432,6 +554,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
 
       setMessages((prev) => [...prev, newMessage]);
       setReplyTarget(null);
+      typingActiveRef.current = false;
 
       if (typingTimeoutRef.current !== null) {
         window.clearTimeout(typingTimeoutRef.current);
@@ -443,19 +566,12 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
           setMessages((prev) =>
             prev.map((m) => (m.id === messageId ? { ...m, status: 'sent' } : m))
           );
-        }, 120);
+        }, 80);
         demoPeerRef.current.notifyOutgoing(messageId, text);
         return;
       }
 
-      void transportRef.current
-        ?.send({
-          type: 'typing',
-          senderId: currentSelf.id,
-          isTyping: false,
-        })
-        .catch(() => undefined);
-
+      // Single encrypt + parallel fan-out (BroadcastChannel <1ms + dual WSS relays)
       void transportRef.current
         ?.send({
           type: 'message',
@@ -484,11 +600,14 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
     const currentSelf = selfRef.current;
     if (!currentSelf || demoPeerRef.current) return;
 
+    if (!isTyping && !typingActiveRef.current) return;
+
     const now = Date.now();
-    if (isTyping && now - lastTypingSentRef.current < 1500) {
+    if (isTyping && now - lastTypingSentRef.current < 1400) {
       return;
     }
     lastTypingSentRef.current = now;
+    typingActiveRef.current = isTyping;
 
     if (typingTimeoutRef.current !== null) {
       window.clearTimeout(typingTimeoutRef.current);
@@ -503,6 +622,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
 
     if (isTyping) {
       typingTimeoutRef.current = window.setTimeout(() => {
+        typingActiveRef.current = false;
         void transportRef.current?.send({
           type: 'typing',
           senderId: currentSelf.id,
@@ -570,12 +690,16 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
     }
   }, [joinRoom]);
 
-  // Send read receipt when tab regains visibility
+  // Send read receipts & reconnect immediately on visibility/online recovery
   useEffect(() => {
     const handleVisibility = () => {
       if (document.visibilityState !== 'visible' || demoPeerRef.current) return;
       const currentSelf = selfRef.current;
       if (!currentSelf) return;
+      transportRef.current?.reconnectNow();
+      if (!peerRef.current || !peerRef.current.online) {
+        sendHello();
+      }
       const unreadIds = messagesRef.current
         .filter((m) => m.kind === 'text' && m.senderId !== currentSelf.id)
         .slice(-20)
@@ -588,9 +712,20 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
         });
       }
     };
+
+    const handleOnline = () => {
+      if (demoPeerRef.current) return;
+      transportRef.current?.reconnectNow();
+      sendHello();
+    };
+
     document.addEventListener('visibilitychange', handleVisibility);
-    return () => document.removeEventListener('visibilitychange', handleVisibility);
-  }, []);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('online', handleOnline);
+    };
+  }, [sendHello]);
 
   useEffect(() => {
     return () => {
@@ -605,6 +740,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
     peer,
     messages,
     connectionState,
+    relayStatus,
     peerTyping,
     replyTarget,
     endedSummary,

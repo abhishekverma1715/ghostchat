@@ -4,6 +4,7 @@ import type {
   ChatMessage,
   ConnectionState,
   Participant,
+  RelayStatus,
   ReplyReference,
   SessionInfo,
   ThemeMode,
@@ -19,6 +20,7 @@ interface ChatLayoutProps {
   peer: Participant | null;
   messages: ChatMessage[];
   connectionState: ConnectionState;
+  relayStatus: RelayStatus;
   peerTyping: boolean;
   replyTarget: ReplyReference | null;
   theme: ThemeMode;
@@ -40,6 +42,7 @@ export function ChatLayout({
   peer,
   messages,
   connectionState,
+  relayStatus,
   peerTyping,
   replyTarget,
   theme,
@@ -69,6 +72,7 @@ export function ChatLayout({
           self={self}
           peer={peer}
           connectionState={connectionState}
+          relayStatus={relayStatus}
           peerTyping={peerTyping}
           messageCount={userMessageCount}
           theme={theme}
@@ -100,6 +104,7 @@ export function ChatLayout({
               self={self}
               peer={peer}
               connectionState={connectionState}
+              relayStatus={relayStatus}
               peerTyping={peerTyping}
               messageCount={userMessageCount}
               theme={theme}
@@ -125,6 +130,7 @@ export function ChatLayout({
           peer={peer}
           roomId={session.roomId}
           connectionState={connectionState}
+          relayStatus={relayStatus}
           peerTyping={peerTyping}
           onOpenInfo={() => setDrawerOpen(true)}
           onOpenInvite={onOpenInvite}

@@ -1,8 +1,9 @@
-import type { ConnectionState } from '../../types/chat';
+import type { ConnectionState, RelayStatus } from '../../types/chat';
 import { cn } from '../../lib/cn';
 
 interface ConnectionStatusProps {
   state: ConnectionState;
+  relayStatus?: RelayStatus;
   peerOnline?: boolean;
   isTyping?: boolean;
   compact?: boolean;
@@ -11,13 +12,20 @@ interface ConnectionStatusProps {
 
 export function ConnectionStatus({
   state,
+  relayStatus,
   peerOnline = false,
   isTyping = false,
   compact = false,
   className,
 }: ConnectionStatusProps) {
-  let label = 'Waiting for peer…';
-  let dotClass = 'bg-[var(--warning)]';
+  let label =
+    relayStatus === 'offline'
+      ? 'Reconnecting relay…'
+      : relayStatus === 'connecting'
+        ? 'Connecting relay…'
+        : 'Waiting for peer…';
+  let dotClass =
+    relayStatus === 'offline' ? 'bg-[var(--danger)]' : 'bg-[var(--warning)]';
   let textClass = 'text-[var(--text-muted)]';
 
   if (isTyping) {
@@ -25,9 +33,12 @@ export function ConnectionStatus({
     dotClass = 'bg-[var(--accent)]';
     textClass = 'text-[var(--accent)] font-medium';
   } else if (state === 'connected' && peerOnline) {
-    label = 'online';
-    dotClass = 'bg-[var(--online)]';
+    label = relayStatus === 'offline' ? 'reconnecting…' : 'online';
+    dotClass = relayStatus === 'offline' ? 'bg-[var(--warning)]' : 'bg-[var(--online)]';
     textClass = 'text-[var(--text-muted)]';
+  } else if (state === 'connected' && !peerOnline) {
+    label = 'offline';
+    dotClass = 'bg-[var(--text-muted)]';
   } else if (state === 'connecting' || state === 'reconnecting') {
     label = state === 'reconnecting' ? 'reconnecting…' : 'connecting…';
     dotClass = 'bg-[var(--warning)]';

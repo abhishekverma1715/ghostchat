@@ -55,6 +55,11 @@ export interface CallSignalBase {
   sentAt: number;
 }
 
+/**
+ * Call invitation & lifecycle events carried over GhostChat's existing
+ * AES-256-GCM chat channel. WebRTC SDP exchange, ICE negotiation, and
+ * peer discovery are handled exclusively by Trystero.
+ */
 export type CallSignalPayload =
   | (CallSignalBase & {
       event: 'call:request';
@@ -84,34 +89,9 @@ export type CallSignalPayload =
       event: 'call:timeout';
     })
   | (CallSignalBase & {
-      event: 'call:offer';
-      sdp: string;
-      dtlsFingerprint: string;
-      authTag: string;
-      iceRestart?: boolean;
-    })
-  | (CallSignalBase & {
-      event: 'call:answer';
-      sdp: string;
-      dtlsFingerprint: string;
-      authTag: string;
-    })
-  | (CallSignalBase & {
-      event: 'call:ice-candidate';
-      candidate: string;
-      sdpMid: string | null;
-      sdpMLineIndex: number | null;
-    })
-  | (CallSignalBase & {
       event: 'call:media-state';
       audioMuted: boolean;
       videoMuted: boolean;
-    })
-  | (CallSignalBase & {
-      event: 'call:connected';
-    })
-  | (CallSignalBase & {
-      event: 'call:disconnected';
     })
   | (CallSignalBase & {
       event: 'call:ended';

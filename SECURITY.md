@@ -6,10 +6,9 @@
 | --- | --- | --- |
 | Messaging content | Web Crypto `AES-256-GCM` (96-bit random IV, `roomId` AAD) | Encrypted in browser with `#k=...` room key before transport |
 | Relay topic | `SHA-256("ghostchat:relay:v1:" + roomId + ":" + keyString)` | Opaque topic prevents relays from learning room ID or key |
-| WebRTC signaling | `AES-256-GCM` over TLS WebSocket relays (`wss://`) + `BroadcastChannel` | All 14 call events (`call:offer`, `call:answer`, ICE candidates, media state) are encrypted |
+| WebRTC signaling | Trystero (`trystero@0.27.0`) encrypted discovery & SDP/ICE using HKDF-SHA256 derived call password | Separate `callRoomId` & `callPassword` per call; original room key never sent to Trystero |
 | WebRTC media | Browser `DTLS-SRTP` (mandatory encrypted media; zero plaintext RTP) | Flows directly peer-to-peer (or via configured TURN relay) |
-| Peer identity binding | `HMAC-SHA256` over `(callId, senderId, dtlsFingerprint)` keyed by `#k=...` | Verified before accepting SDP; fingerprint changes during ICE restart abort the call |
-| DTLS safety code | Truncated `SHA-256` of sorted local & remote DTLS fingerprints | Shown during active calls (`XXXX · XXXX`) for optional out-of-band check |
+| Call isolation | `HKDF-SHA256` from room secret + `roomId` + `callId` | `maxUsers: 2`; unique room ID & password per call |
 | TURN credentials | Server-side short-lived HMAC / API tokens (`api/turn-credentials.ts`) | Never hardcoded in frontend code |
 | HTTP headers | `Referrer-Policy: no-referrer`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` | Configured in `vercel.json` |
 

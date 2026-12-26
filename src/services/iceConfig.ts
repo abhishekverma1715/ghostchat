@@ -1,3 +1,4 @@
+import type { TurnServerConfig } from 'trystero';
 import type { IceCredentialsResponse } from '../types/call';
 
 const DEFAULT_FALLBACK_STUN: RTCIceServer[] = [
@@ -11,7 +12,6 @@ let inflightFetch: Promise<IceCredentialsResponse> | null = null;
 
 function isCacheFresh(entry: IceCredentialsResponse | null): entry is IceCredentialsResponse {
   if (!entry) return false;
-  // Refresh 2 minutes before expiry
   return entry.expiresAt - Date.now() > 120_000;
 }
 
@@ -51,7 +51,6 @@ export async function fetchIceCredentials(
       cachedCredentials = normalized;
       return normalized;
     } catch {
-      // Static/local dev fallback: STUN only; never claims TURN is active
       const fallback: IceCredentialsResponse = {
         iceServers: DEFAULT_FALLBACK_STUN,
         turnConfigured: false,
@@ -69,37 +68,55 @@ export async function fetchIceCredentials(
   return inflightFetch;
 }
 
-export function buildRtcConfiguration(
+function isTurnServer(server: RTCIceServer): boolean {
+  const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
+  return urls.some((u) => /^turns?:/i.test(u));
+}
+
+function toTurnServerConfig(server: RTCIceServer & { credentialType?: string }): TurnServerConfig {
+  return {
+    urls: server.urls,
+    ...(server.username ? { username: server.username } : {}),
+    ...(typeof server.credential === 'string' ? { credential: server.credential } : {}),
+    ...(server.credentialType ? { credentialType: server.credentialType } : {}),
+  };
+}
+
+/**
+ * Splits server-issued ICE servers into Trystero's `turnConfig` and `rtcConfig`.
+ * Enforces strict fail-closed relay-only mode when Maximum Privacy Mode is enabled.
+ */
+export function buildTrysteroIceOptions(
   creds: IceCredentialsResponse,
   maximumPrivacyMode: boolean
-): RTCConfiguration {
+): { turnConfig: TurnServerConfig[]; rtcConfig: RTCConfiguration } {
+  const turnServers = creds.iceServers.filter(isTurnServer).map(toTurnServerConfig);
+  const stunServers = creds.iceServers.filter((s) => !isTurnServer(s));
+
   if (maximumPrivacyMode) {
-    if (!creds.turnConfigured) {
+    if (!creds.turnConfigured || turnServers.length === 0) {
       throw new Error(
         'Maximum Privacy Mode requires a configured TURN relay server on this deployment.'
       );
     }
-    const relayOnlyServers = creds.iceServers.filter((server) => {
-      const urls = Array.isArray(server.urls) ? server.urls : [server.urls];
-      return urls.some((u) => /^turns?:/i.test(u));
-    });
-    if (relayOnlyServers.length === 0) {
-      throw new Error(
-        'Maximum Privacy Mode could not find any TURN relay server URLs.'
-      );
-    }
     return {
-      iceServers: relayOnlyServers,
-      iceTransportPolicy: 'relay',
-      bundlePolicy: 'max-bundle',
-      rtcpMuxPolicy: 'require',
+      turnConfig: turnServers,
+      rtcConfig: {
+        iceServers: [],
+        iceTransportPolicy: 'relay',
+        bundlePolicy: 'max-bundle',
+        rtcpMuxPolicy: 'require',
+      },
     };
   }
 
   return {
-    iceServers: creds.iceServers,
-    iceTransportPolicy: 'all',
-    bundlePolicy: 'max-bundle',
-    rtcpMuxPolicy: 'require',
+    turnConfig: turnServers,
+    rtcConfig: {
+      iceServers: stunServers.length > 0 ? stunServers : DEFAULT_FALLBACK_STUN,
+      iceTransportPolicy: 'all',
+      bundlePolicy: 'max-bundle',
+      rtcpMuxPolicy: 'require',
+    },
   };
 }

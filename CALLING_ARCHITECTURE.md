@@ -28,21 +28,26 @@ Audit conducted against the live repository at `d:\ghostchat` (deployed to `http
 
 ## 2. Calling Architecture Overview
 
-Direct peer-to-peer **WebRTC** (`RTCPeerConnection`) is integrated directly into the existing GhostChat chat session without replacing messaging infrastructure or introducing a media server/SFU.
+Audio and video calling is powered by the official open-source **Trystero** library (`trystero@0.27.0`, Nostr signaling strategy) instead of custom WebRTC offer/answer/ICE signaling.
 
-```
-┌──────────────────┐         Encrypted WSS Signaling         ┌──────────────────┐
-│  Participant A   │ ◄────── (AES-256-GCM over MQTT/BC) ────► │  Participant B   │
-│  React + WebRTC  │                                         │  React + WebRTC  │
-│  RTCPeerConn     │ ◄════ Direct P2P DTLS-SRTP Media ═════► │  RTCPeerConn     │
-└────────┬─────────┘          (or TURN relay-only)           └────────┬─────────┘
-         │                                                            │
-         └── GET /api/turn-credentials (ephemeral HMAC credentials) ──┘
-```
+- **Text messaging (unchanged)**: AES-256-GCM over `BroadcastChannel` + dual encrypted MQTT-over-WSS relays.
+- **Call invitation & ring/end control**: Sent over GhostChat's existing encrypted chat channel (`call:request`, `call:ringing`, `call:accepted`, `call:rejected`, `call:cancelled`, `call:busy`, `call:timeout`, `call:media-state`, `call:ended`).
+- **WebRTC media session**: Trystero handles peer discovery, encrypted SDP exchange, ICE negotiation, and media streaming via:
+  - `joinRoom({ appId: 'ghostchat-gamma-calls-v1', password, maxUsers: 2, turnConfig, rtcConfig }, callRoomId)`
+  - `room.onUserJoin()`
+  - `room.addStream()`
+  - `room.onPeerStream()`
+  - `room.replaceTrack()`
+  - `room.removeStream()`
+  - `room.leave()`
 
-- Raw audio and video **never** touch the Vercel backend or the signaling relays.
-- Media flows directly between both endpoints using browser-enforced **DTLS-SRTP** (no plaintext RTP).
-- **No SFU** is introduced in this phase. If a future multi-party SFU is ever added, encoded transforms / SFrame end-to-end media encryption would be required because standard DTLS-SRTP terminates at an SFU.
+### HKDF-SHA256 Call Isolation
+Both participants independently derive a separate Trystero call room ID and AES-256-GCM call password from the existing chat room secret using **Web Crypto HKDF-SHA256** (`src/lib/crypto.ts`):
+- `salt`: `ghostchat:call:v1:<ROOM_ID>:<CALL_ID>`
+- `callRoomId`: 128-bit HKDF output (`info = "trystero-call-room-id"`) → `gc_call_<32-hex>`
+- `callPassword`: 256-bit HKDF output (`info = "trystero-call-password"`)
+
+Neither the original room key nor the derived call password is ever logged, placed in URLs, or sent in signaling messages.
 
 ## 3. Signaling Architecture
 

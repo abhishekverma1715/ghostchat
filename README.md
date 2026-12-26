@@ -12,12 +12,13 @@ Live app: https://ghostchat-gamma.vercel.app/
   - Opaque `SHA-256` relay topics + zero-metadata `{ i, c }` encrypted envelopes.
   - Hybrid transport: `BroadcastChannel` (`<1ms` same-browser) + parallel dual TLS WebSocket relays (`broker.emqx.io` & `broker.hivemq.com`) with O(1) IV deduplication.
   - Replies, emoji reactions, searchable emoji picker, live typing indicators, and delivery/read receipts.
-- **Secure 1-to-1 Audio & Video Calling**:
-  - Direct peer-to-peer WebRTC (`RTCPeerConnection`) with browser-enforced `DTLS-SRTP` media encryption.
-  - Encrypted signaling inside the room key with replay protection, payload size caps, and **HMAC-SHA256 DTLS fingerprint binding** (+ short safety verification code).
-  - Audio & video controls: mute/unmute, camera on/off, mobile front/back camera switching, device selection, draggable local PiP preview, minimize-to-chat active call bar, adaptive bitrate, and automatic ICE restart recovery.
-  - Optional **Maximum Privacy Mode** (relay-only `iceTransportPolicy: 'relay'`, fail-closed when TURN is unavailable).
-  - Ending a call keeps the chat open; leaving the room terminates both call and session and releases all camera/microphone tracks.
+- **Secure 1-to-1 Audio & Video Calling (powered by [Trystero](https://trystero.dev/))**:
+  - Official `trystero` handles peer discovery, encrypted SDP exchange, ICE negotiation, and WebRTC media streaming (`DTLS-SRTP`).
+  - Deterministic Trystero room ID and separate call password derived per call via **HKDF-SHA256** (`maxUsers: 2`); original room key and call password are never logged or sent in signaling.
+  - Existing encrypted chat channel handles call invitations, ringing, accept/reject, mute/camera state, and hangup.
+  - Reuses short-lived server-issued TURN credentials from `/api/turn-credentials` through Trystero's `turnConfig` option.
+  - Audio & video controls: mute/unmute, camera on/off, mobile front/back camera switching (`room.replaceTrack`), device selection, draggable local PiP preview, minimize-to-chat active call bar, and optional fail-closed **Maximum Privacy Mode**.
+  - Ending a call keeps the chat open; leaving the room leaves the Trystero room and releases all camera/microphone tracks.
 
 ## Local Development
 

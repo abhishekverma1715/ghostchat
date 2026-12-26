@@ -12,19 +12,16 @@ Legend:
 - [x] `[Done / Built]` Clean WhatsApp-style chat (zero system message spam, bottom-anchored bubbles, pinned mobile header)
 - [x] `[Done / Built]` Replies, emoji reactions, typing indicator, delivery/read checkmarks
 
-## Audio & Video Calling Upgrade
-- [x] `[Done / Built]` Existing architecture audit & `CALLING_ARCHITECTURE.md`
-- [x] `[Done / Built]` `api/turn-credentials.ts` serverless endpoint (coturn HMAC, Cloudflare TURN, Metered TURN, STUN fallback)
-- [x] `[Done / Built]` `src/services/iceConfig.ts` with short-lived caching & fail-closed relay-only mode
-- [x] `[Done / Built]` All 14 encrypted signaling events (`call:request` through `call:ended`)
-- [x] `[Done / Built]` Replay protection (`seq`), invitation expiry (45s), SDP/ICE size caps
-- [x] `[Done / Built]` DTLS-SRTP fingerprint extraction, HMAC-SHA256 identity binding, drift rejection, and short safety code (`XXXX · XXXX`)
-- [x] `[Done / Built]` `useCallSession` state machine (`IDLE` → `OUTGOING`/`INCOMING` → `RINGING` → `CONNECTING` → `CONNECTED` ↔ `RECONNECTING` → terminal states)
-- [x] `[Done / Built]` Audio calling with mute, duration, device menu, ringtone, and minimize-to-chat bar
-- [x] `[Done / Built]` Video calling with remote video, draggable local PiP, camera on/off, front/back switching, adaptive bitrate (1.2 Mbps ↔ 350 kbps)
-- [x] `[Done / Built]` Network quality indicator (`excellent`/`good`/`fair`/`poor`, RTT, loss, P2P/Relay badge)
-- [x] `[Done / Built]` Maximum Privacy Mode toggle in `ChatSidebar` (fail-closed relay-only)
-- [x] `[Done / Built]` Room exit terminates active call and releases all media tracks; ending a call preserves chat
-- [x] `[Done / Built]` Documentation (`CALLING_ARCHITECTURE.md`, `SECURITY.md`, `CALLING_TEST_REPORT.md`, `.env.example`, `README.md`)
-- [ ] `[Pending Live QA]` Two-device cross-network audio/video verification (see `CALLING_TEST_REPORT.md`)
-- [ ] `[Pending Env Config]` Add TURN credentials in Vercel Environment Variables to enable Maximum Privacy Mode & symmetric-NAT relaying
+## Audio & Video Calling Upgrade (Trystero 0.27.0)
+- [x] `[Done / Built]` Official `trystero@0.27.0` package installed (zero custom SDP/ICE signaling)
+- [x] `[Done / Built]` HKDF-SHA256 derivation of separate `callRoomId` and `callPassword` from room secret + `callId` (verified in Node Web Crypto)
+- [x] `[Done / Built]` `joinRoom({ appId: 'ghostchat-gamma-calls-v1', password, maxUsers: 2, turnConfig, rtcConfig }, callRoomId)`
+- [x] `[Done / Built]` Uses documented Trystero APIs: `onUserJoin`, `addStream`, `onPeerStream`, `replaceTrack`, `removeStream`, `leave`, `onError`, `getPeers`
+- [x] `[Done / Built]` Existing encrypted chat channel handles only invitation/ringing/accept/reject/media-state/end
+- [x] `[Done / Built]` `api/turn-credentials.ts` wired into Trystero's `turnConfig` option (`iceConfig.ts`)
+- [x] `[Done / Built]` Maximum Privacy Mode (`iceTransportPolicy: 'relay'`, `iceServers: []`, fail-closed without TURN)
+- [x] `[Done / Built]` Clean UI: Key Fingerprint block removed from sidebar; quiet lock badge in call view
+- [x] `[Done / Built]` Dev-only non-sensitive call diagnostics (`import.meta.env.DEV`) stripped in production
+- [x] `[Done / Built]` Full cleanup on call end (stops tracks, removes stream, calls `room.leave()`, keeps chat open) & room exit
+- [ ] `[Pending Live QA]` Two-device testing (Desktop Chrome + Android Chrome across Wi-Fi and mobile data)
+- [ ] `[Pending Env Config]` Add TURN credentials in Vercel Environment Variables for strict NATs and Maximum Privacy Mode

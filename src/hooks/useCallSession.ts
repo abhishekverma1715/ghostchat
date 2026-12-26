@@ -17,9 +17,17 @@ import { startRingtone, type RingtoneController } from '../lib/ringtone';
 import { buildTrysteroIceOptions, fetchIceCredentials } from '../services/iceConfig';
 
 const TRYSTERO_APP_ID = 'ghostchat-gamma-calls-v1';
+const VERIFIED_NOSTR_RELAYS = [
+  'wss://nostr-01.yakihonne.com',
+  'wss://nos.lol',
+  'wss://relay.nostr.net',
+  'wss://relay.snort.social',
+  'wss://relay.primal.net',
+  'wss://relay.damus.io',
+];
 const INVITE_FRESHNESS_MS = 45_000;
 const RING_TIMEOUT_MS = 40_000;
-const CONNECT_TIMEOUT_MS = 25_000;
+const CONNECT_TIMEOUT_MS = 30_000;
 const TERMINAL_RESET_DELAY_MS = 2400;
 const MAX_SEEN_SEQS = 512;
 const STATS_POLL_INTERVAL_MS = 2000;
@@ -201,10 +209,11 @@ export function useCallSession({
     [iceInfo, onNotify]
   );
 
-  // Pre-fetch short-lived TURN credentials once inside a room
+  // Pre-fetch short-lived TURN credentials and warm Trystero module once inside a room
   useEffect(() => {
     if (!session) return;
     let active = true;
+    void import('trystero').catch(() => undefined);
     void fetchIceCredentials().then((creds) => {
       if (active) {
         setIceInfo(creds);
@@ -594,11 +603,17 @@ export function useCallSession({
       const { joinRoom } = await import('trystero');
       if (callGenRef.current !== myGen) return;
 
+      setStatusMessage('Finding peer…');
+
       const room = joinRoom(
         {
           appId: TRYSTERO_APP_ID,
           password: callPassword,
           maxUsers: 2,
+          relayConfig: {
+            urls: VERIFIED_NOSTR_RELAYS,
+            redundancy: 5,
+          },
           ...(turnConfig.length > 0 ? { turnConfig } : {}),
           rtcConfig,
         },
@@ -612,12 +627,18 @@ export function useCallSession({
           trysteroRoomRef.current === room &&
           callStateRef.current !== 'CONNECTED'
         ) {
-          devLog('connect-timeout', creds.turnConfigured ? 'with-turn' : 'stun-only');
+          const peerJoined = Boolean(remotePeerKeyRef.current);
+          devLog(
+            'connect-timeout',
+            `${peerJoined ? 'ice-failed' : 'relay-discovery-timeout'}:${creds.turnConfigured ? 'turn' : 'stun-only'}`
+          );
           finishCall(
             'FAILED',
-            creds.turnConfigured
-              ? 'Could not establish call connection.'
-              : 'Connection timed out. Configure TURN for strict networks.',
+            !peerJoined
+              ? 'Could not reach peer on call relay. Check internet and retry.'
+              : creds.turnConfigured
+                ? 'Could not establish call media stream via TURN.'
+                : 'Peer found, but direct connection was blocked by network/mobile carrier. Add TURN in Vercel.',
             true
           );
         }
@@ -639,12 +660,21 @@ export function useCallSession({
           });
       };
 
-      room.onUserJoin(({ peerId }) => {
+      const handlePeerReady = (peerId: string) => {
         if (callGenRef.current !== myGen || trysteroRoomRef.current !== room) return;
         remotePeerKeyRef.current = peerId;
-        devLog('trystero-user-joined');
+        setStatusMessage('Establishing encrypted media…');
+        devLog('trystero-peer-joined');
         pushStreamToPeer(peerId);
         startStatsMonitor(room);
+      };
+
+      room.onUserJoin(({ peerId }) => {
+        handlePeerReady(peerId);
+      });
+
+      room.onPeerJoin(({ peerId }) => {
+        handlePeerReady(peerId);
       });
 
       room.onUserLeave(({ peerId }) => {

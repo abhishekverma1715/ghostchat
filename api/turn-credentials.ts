@@ -65,7 +65,7 @@ async function fetchCloudflareTurn(
 ): Promise<IceServerConfig[] | null> {
   try {
     const res = await fetch(
-      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate`,
+      `https://rtc.live.cloudflare.com/v1/turn/keys/${encodeURIComponent(keyId)}/credentials/generate-ice-servers`,
       {
         method: 'POST',
         headers: {
@@ -86,11 +86,31 @@ async function fetchCloudflareTurn(
 
 async function fetchMeteredTurn(
   domain: string,
-  secretKey: string
+  apiKey?: string,
+  secretKey?: string
 ): Promise<IceServerConfig[] | null> {
   try {
+    let resolvedApiKey = apiKey;
+
+    if (!resolvedApiKey && secretKey) {
+      const createRes = await fetch(
+        `https://${encodeURIComponent(domain)}/api/v1/turn/credential?secretKey=${encodeURIComponent(secretKey)}`,
+        {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ expiryInSeconds: 3600, label: 'ghostchat-call' }),
+        }
+      );
+      if (createRes.ok) {
+        const created = (await createRes.json()) as { apiKey?: string };
+        resolvedApiKey = created.apiKey;
+      }
+    }
+
+    if (!resolvedApiKey) return null;
+
     const res = await fetch(
-      `https://${encodeURIComponent(domain)}/api/v1/turn/credentials?apiKey=${encodeURIComponent(secretKey)}`,
+      `https://${encodeURIComponent(domain)}/api/v1/turn/credentials?apiKey=${encodeURIComponent(resolvedApiKey)}`,
       { method: 'GET' }
     );
     if (!res.ok) return null;
@@ -143,11 +163,12 @@ export async function GET(): Promise<Response> {
     }
   }
 
-  // 3) Metered TURN
+  // 3) Metered TURN (supports either METERED_API_KEY or server-side METERED_SECRET_KEY)
   const meteredDomain = process.env.METERED_DOMAIN?.trim();
+  const meteredApiKey = process.env.METERED_API_KEY?.trim();
   const meteredSecret = process.env.METERED_SECRET_KEY?.trim();
-  if (meteredDomain && meteredSecret) {
-    const turnServers = await fetchMeteredTurn(meteredDomain, meteredSecret);
+  if (meteredDomain && (meteredApiKey || meteredSecret)) {
+    const turnServers = await fetchMeteredTurn(meteredDomain, meteredApiKey, meteredSecret);
     if (turnServers && turnServers.length > 0) {
       return jsonResponse({
         iceServers: [...stunServers, ...turnServers],

@@ -3,7 +3,6 @@ import {
   Check,
   Clock,
   Copy,
-  KeyRound,
   Link2,
   LogOut,
   MessageSquareText,
@@ -24,7 +23,6 @@ import { BrandLogo } from '../ui/BrandLogo';
 import { Button } from '../ui/Button';
 import { ThemeToggle } from '../ui/ThemeToggle';
 import { ConnectionStatus } from './ConnectionStatus';
-import { EncryptionBadge } from './EncryptionBadge';
 
 interface ChatSidebarProps {
   session: SessionInfo;
@@ -230,31 +228,6 @@ export function ChatSidebar({
               </div>
             </div>
           </div>
-        </section>
-
-        {/* Encryption status */}
-        <section className="px-4 py-4 space-y-2.5">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-              Encryption
-            </h2>
-            <EncryptionBadge compact label="Verified" />
-          </div>
-
-          <div className="rounded-lg border border-[var(--border)] bg-[var(--bg-surface-subtle)] p-2.5">
-            <div className="flex items-center gap-1.5 text-[11.5px] text-[var(--text-muted)] mb-1">
-              <KeyRound className="h-3.5 w-3.5 text-[var(--accent)]" aria-hidden="true" />
-              <span>Key Fingerprint (SHA-256)</span>
-            </div>
-            <div className="font-mono text-[12px] font-medium text-[var(--text-primary)] tabular-nums">
-              {session.fingerprint}
-            </div>
-          </div>
-
-          <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
-            Compare this code with the other participant to verify both devices share the
-            same AES-256-GCM key.
-          </p>
         </section>
 
         {/* Session metadata */}

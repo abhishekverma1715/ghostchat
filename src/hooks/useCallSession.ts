@@ -10,10 +10,7 @@ import type {
   NetworkQuality,
   RemoteMediaState,
 } from '../types/call';
-import type {
-  Participant,
-  SessionInfo,
-} from '../types/chat';
+import type { Participant, SessionInfo } from '../types/chat';
 import {
   computeCallAuthTag,
   computeCallSafetyCode,
@@ -28,8 +25,10 @@ const MAX_SDP_BYTES = 32_768;
 const MAX_ICE_CANDIDATE_BYTES = 2_048;
 const INVITE_FRESHNESS_MS = 45_000;
 const RING_TIMEOUT_MS = 40_000;
-const TERMINAL_RESET_DELAY_MS = 2200;
-const ICE_RESTART_DELAY_MS = 1800;
+const TERMINAL_RESET_DELAY_MS = 2400;
+const ICE_RESTART_DELAY_MS = 2500;
+const MAX_ICE_RESTARTS = 2;
+const MAX_SEEN_SEQS = 512;
 const STATS_POLL_INTERVAL_MS = 2000;
 const INITIAL_VIDEO_MAX_BITRATE = 1_200_000;
 const POOR_VIDEO_MAX_BITRATE = 350_000;
@@ -43,6 +42,19 @@ const EMPTY_STATS: CallStatsSnapshot = {
   bitrateKbps: null,
   audioOnlyFallbackActive: false,
 };
+
+interface PreparedOffer {
+  callId: string;
+  sdp: string;
+  dtlsFingerprint: string;
+  authTag: string;
+}
+
+interface OutgoingIceCandidate {
+  candidate: string;
+  sdpMid: string | null;
+  sdpMLineIndex: number | null;
+}
 
 function readInitialPrivacyMode(): boolean {
   try {
@@ -153,13 +165,22 @@ export function useCallSession({
   const activePeerIdRef = useRef<string | null>(null);
   const isCallerRef = useRef(false);
   const pcRef = useRef<RTCPeerConnection | null>(null);
+  const pcReadyPromiseRef = useRef<Promise<RTCPeerConnection> | null>(null);
+  const offerSentRef = useRef(false);
+  const preparedOfferRef = useRef<PreparedOffer | null>(null);
+  const prepareOfferPromiseRef = useRef<Promise<PreparedOffer | null> | null>(null);
+  const queuedOutgoingIceRef = useRef<OutgoingIceCandidate[]>([]);
+  const pendingRemoteIceRef = useRef<RTCIceCandidateInit[]>([]);
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
   const remoteFingerprintRef = useRef<string | null>(null);
   const localFingerprintRef = useRef<string | null>(null);
-  const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
+  const iceRestartCountRef = useRef(0);
   const seqOutRef = useRef(0);
-  const lastSeqBySenderRef = useRef<Map<string, number>>(new Map());
+  // Sliding-window seen-seq set prevents replay WITHOUT dropping out-of-order packets
+  const seenSeqsBySenderRef = useRef<Map<string, { set: Set<number>; order: number[] }>>(
+    new Map()
+  );
   const ringTimerRef = useRef<number | null>(null);
   const resetTimerRef = useRef<number | null>(null);
   const iceRestartTimerRef = useRef<number | null>(null);
@@ -172,6 +193,7 @@ export function useCallSession({
   const audioMutedRef = useRef(false);
   const videoMutedRef = useRef(false);
   const facingModeRef = useRef<'user' | 'environment'>('user');
+  const iceInfoRef = useRef<IceCredentialsResponse | null>(null);
 
   sessionRef.current = session;
   selfRef.current = self;
@@ -185,6 +207,7 @@ export function useCallSession({
   audioMutedRef.current = audioMuted;
   videoMutedRef.current = videoMuted;
   facingModeRef.current = facingMode;
+  iceInfoRef.current = iceInfo;
 
   const setMaximumPrivacyMode = useCallback(
     (enabled: boolean) => {
@@ -266,9 +289,15 @@ export function useCallSession({
       pcRef.current.close();
       pcRef.current = null;
     }
-    pendingIceRef.current = [];
+    pcReadyPromiseRef.current = null;
+    offerSentRef.current = false;
+    preparedOfferRef.current = null;
+    prepareOfferPromiseRef.current = null;
+    queuedOutgoingIceRef.current = [];
+    pendingRemoteIceRef.current = [];
     remoteFingerprintRef.current = null;
     localFingerprintRef.current = null;
+    iceRestartCountRef.current = 0;
     prevBytesRef.current = null;
     prevPacketsRef.current = null;
     lowBitrateAppliedRef.current = false;
@@ -344,7 +373,13 @@ export function useCallSession({
     async (
       event:
         | {
-            event: 'call:ringing' | 'call:cancelled' | 'call:busy' | 'call:timeout' | 'call:connected' | 'call:disconnected';
+            event:
+              | 'call:ringing'
+              | 'call:cancelled'
+              | 'call:busy'
+              | 'call:timeout'
+              | 'call:connected'
+              | 'call:disconnected';
             callId: string;
           }
         | { event: 'call:accepted'; callId: string; callType: CallType }
@@ -402,6 +437,22 @@ export function useCallSession({
     []
   );
 
+  const markSeqSeen = useCallback((senderId: string, seq: number): boolean => {
+    let bucket = seenSeqsBySenderRef.current.get(senderId);
+    if (!bucket) {
+      bucket = { set: new Set<number>(), order: [] };
+      seenSeqsBySenderRef.current.set(senderId, bucket);
+    }
+    if (bucket.set.has(seq)) return false;
+    bucket.set.add(seq);
+    bucket.order.push(seq);
+    if (bucket.order.length > MAX_SEEN_SEQS) {
+      const oldest = bucket.order.shift();
+      if (oldest !== undefined) bucket.set.delete(oldest);
+    }
+    return true;
+  }, []);
+
   const refreshDevices = useCallback(async () => {
     if (!navigator.mediaDevices?.enumerateDevices) return;
     try {
@@ -451,7 +502,7 @@ export function useCallSession({
       params.encodings[0].maxBitrate = maxBitrate;
       await videoSender.setParameters(params);
     } catch {
-      // Some browsers restrict setParameters before negotiation finishes
+      // Some browsers restrict setParameters before negotiation completes
     }
   }, []);
 
@@ -525,7 +576,6 @@ export function useCallSession({
 
             const quality = computeNetworkQuality(rttMs, packetLossPct);
 
-            // Adaptive bitrate: step down on sustained poor connection
             if (callTypeRef.current === 'video') {
               if (quality === 'poor' && !lowBitrateAppliedRef.current) {
                 lowBitrateAppliedRef.current = true;
@@ -554,8 +604,8 @@ export function useCallSession({
     [applyVideoBitrate]
   );
 
-  const flushPendingIceCandidates = useCallback(async (pc: RTCPeerConnection) => {
-    const queue = pendingIceRef.current.splice(0, pendingIceRef.current.length);
+  const flushPendingRemoteIceCandidates = useCallback(async (pc: RTCPeerConnection) => {
+    const queue = pendingRemoteIceRef.current.splice(0, pendingRemoteIceRef.current.length);
     for (const candidateInit of queue) {
       try {
         await pc.addIceCandidate(new RTCIceCandidate(candidateInit));
@@ -564,6 +614,22 @@ export function useCallSession({
       }
     }
   }, []);
+
+  const flushQueuedOutgoingIce = useCallback(
+    (activeCallId: string) => {
+      const queue = queuedOutgoingIceRef.current.splice(0, queuedOutgoingIceRef.current.length);
+      for (const item of queue) {
+        void emitSignal({
+          event: 'call:ice-candidate',
+          callId: activeCallId,
+          candidate: item.candidate,
+          sdpMid: item.sdpMid,
+          sdpMLineIndex: item.sdpMLineIndex,
+        });
+      }
+    },
+    [emitSignal]
+  );
 
   const acquireLocalMedia = useCallback(
     async (
@@ -606,14 +672,23 @@ export function useCallSession({
     [refreshDevices]
   );
 
-  const createOfferAndSend = useCallback(
-    async (pc: RTCPeerConnection, activeCallId: string, iceRestart = false) => {
+  const createOfferPayload = useCallback(
+    async (
+      pc: RTCPeerConnection,
+      activeCallId: string,
+      iceRestart = false
+    ): Promise<PreparedOffer | null> => {
       const currentSession = sessionRef.current;
       const currentSelf = selfRef.current;
-      if (!currentSession || !currentSelf) return;
+      if (!currentSession || !currentSelf) return null;
 
       const offer = await pc.createOffer(
-        iceRestart ? { iceRestart: true } : { offerToReceiveAudio: true, offerToReceiveVideo: callTypeRef.current === 'video' }
+        iceRestart
+          ? { iceRestart: true }
+          : {
+              offerToReceiveAudio: true,
+              offerToReceiveVideo: callTypeRef.current === 'video',
+            }
       );
       await pc.setLocalDescription(offer);
 
@@ -635,117 +710,169 @@ export function useCallSession({
         fingerprint
       );
 
-      await emitSignal({
-        event: 'call:offer',
-        callId: activeCallId,
-        sdp,
-        dtlsFingerprint: fingerprint,
-        authTag,
-        iceRestart,
-      });
+      return { callId: activeCallId, sdp, dtlsFingerprint: fingerprint, authTag };
     },
-    [emitSignal]
+    []
   );
 
+  const createOfferAndSend = useCallback(
+    async (pc: RTCPeerConnection, activeCallId: string, iceRestart = false) => {
+      const prepared = await createOfferPayload(pc, activeCallId, iceRestart);
+      if (!prepared || pcRef.current !== pc || callIdRef.current !== activeCallId) return;
+      offerSentRef.current = true;
+      await emitSignal({
+        event: 'call:offer',
+        callId: prepared.callId,
+        sdp: prepared.sdp,
+        dtlsFingerprint: prepared.dtlsFingerprint,
+        authTag: prepared.authTag,
+        iceRestart,
+      });
+      flushQueuedOutgoingIce(activeCallId);
+    },
+    [createOfferPayload, emitSignal, flushQueuedOutgoingIce]
+  );
+
+  const getFailureMessage = useCallback(() => {
+    if (maxPrivacyRef.current) {
+      return 'Could not connect via TURN relay.';
+    }
+    if (!iceInfoRef.current?.turnConfigured) {
+      return 'Connection failed. Networks may require a TURN relay server.';
+    }
+    return 'Call connection failed.';
+  }, []);
+
   const buildPeerConnection = useCallback(
-    async (activeCallId: string, stream: MediaStream): Promise<RTCPeerConnection> => {
+    async (
+      activeCallId: string,
+      stream: MediaStream,
+      bufferLocalIceInitially: boolean
+    ): Promise<RTCPeerConnection> => {
       cleanupPeerConnection();
 
-      const creds = await fetchIceCredentials();
-      setIceInfo(creds);
-      const rtcConfig = buildRtcConfiguration(creds, maxPrivacyRef.current);
+      const setupPromise = (async () => {
+        const creds = await fetchIceCredentials();
+        setIceInfo(creds);
+        const rtcConfig = buildRtcConfiguration(creds, maxPrivacyRef.current);
 
-      const pc = new RTCPeerConnection(rtcConfig);
-      pcRef.current = pc;
+        const pc = new RTCPeerConnection(rtcConfig);
+        pcRef.current = pc;
+        offerSentRef.current = !bufferLocalIceInitially;
 
-      const incomingStream = new MediaStream();
-      remoteStreamRef.current = incomingStream;
-      setRemoteStream(incomingStream);
+        const incomingStream = new MediaStream();
+        remoteStreamRef.current = incomingStream;
+        setRemoteStream(incomingStream);
 
-      stream.getTracks().forEach((track) => {
-        pc.addTrack(track, stream);
-      });
-
-      if (callTypeRef.current === 'video') {
-        void applyVideoBitrate(pc, INITIAL_VIDEO_MAX_BITRATE);
-      }
-
-      pc.onicecandidate = (event) => {
-        if (!event.candidate || pcRef.current !== pc) return;
-        const raw = event.candidate.candidate;
-        if (!raw || raw.length > MAX_ICE_CANDIDATE_BYTES) return;
-        // Strict defense-in-depth: never leak non-relay candidates when Maximum Privacy Mode is on
-        if (maxPrivacyRef.current && !/\btyp relay\b/.test(raw)) return;
-
-        void emitSignal({
-          event: 'call:ice-candidate',
-          callId: activeCallId,
-          candidate: raw,
-          sdpMid: event.candidate.sdpMid,
-          sdpMLineIndex: event.candidate.sdpMLineIndex,
+        stream.getTracks().forEach((track) => {
+          pc.addTrack(track, stream);
         });
-      };
 
-      pc.ontrack = (event) => {
-        if (pcRef.current !== pc) return;
-        const target = remoteStreamRef.current ?? new MediaStream();
-        remoteStreamRef.current = target;
-        const exists = target.getTracks().some((t) => t.id === event.track.id);
-        if (!exists) {
-          target.addTrack(event.track);
+        if (callTypeRef.current === 'video') {
+          void applyVideoBitrate(pc, INITIAL_VIDEO_MAX_BITRATE);
         }
-        // Trigger fresh reference so <video>/<audio> rebinds cleanly
-        setRemoteStream(new MediaStream(target.getTracks()));
-      };
 
-      const handleConnectivityState = () => {
-        if (pcRef.current !== pc) return;
-        const connState = pc.connectionState;
-        const iceState = pc.iceConnectionState;
+        pc.onicecandidate = (event) => {
+          if (!event.candidate || pcRef.current !== pc) return;
+          const raw = event.candidate.candidate;
+          if (!raw || raw.length > MAX_ICE_CANDIDATE_BYTES) return;
+          if (maxPrivacyRef.current && !/\btyp relay\b/.test(raw)) return;
 
-        if (connState === 'connected' || iceState === 'connected' || iceState === 'completed') {
-          if (iceRestartTimerRef.current !== null) {
-            window.clearTimeout(iceRestartTimerRef.current);
-            iceRestartTimerRef.current = null;
+          const item: OutgoingIceCandidate = {
+            candidate: raw,
+            sdpMid: event.candidate.sdpMid,
+            sdpMLineIndex: event.candidate.sdpMLineIndex,
+          };
+
+          if (!offerSentRef.current) {
+            if (queuedOutgoingIceRef.current.length < 60) {
+              queuedOutgoingIceRef.current.push(item);
+            }
+            return;
           }
-          clearTimers();
-          stopRingtone();
-          setCallState('CONNECTED');
-          setStatusMessage(null);
-          setCallStartedAt((prev) => prev ?? Date.now());
-          startStatsMonitor(pc);
-          void emitSignal({ event: 'call:connected', callId: activeCallId });
-        } else if (connState === 'failed' || iceState === 'failed') {
-          if (isCallerRef.current) {
-            setCallState('RECONNECTING');
-            setStatusMessage('Recovering connection…');
-            void createOfferAndSend(pc, activeCallId, true).catch(() => {
-              finishCall('FAILED', 'Call connection failed', true);
-            });
-          } else {
-            finishCall('FAILED', 'Call connection failed', true);
+
+          void emitSignal({
+            event: 'call:ice-candidate',
+            callId: activeCallId,
+            candidate: item.candidate,
+            sdpMid: item.sdpMid,
+            sdpMLineIndex: item.sdpMLineIndex,
+          });
+        };
+
+        pc.ontrack = (event) => {
+          if (pcRef.current !== pc) return;
+          const target = remoteStreamRef.current ?? new MediaStream();
+          remoteStreamRef.current = target;
+          const exists = target.getTracks().some((t) => t.id === event.track.id);
+          if (!exists) {
+            target.addTrack(event.track);
           }
-        } else if (connState === 'disconnected' || iceState === 'disconnected') {
-          setCallState('RECONNECTING');
-          setStatusMessage('Reconnecting…');
-          void emitSignal({ event: 'call:disconnected', callId: activeCallId });
-          if (isCallerRef.current && iceRestartTimerRef.current === null) {
-            iceRestartTimerRef.current = window.setTimeout(() => {
+          setRemoteStream(new MediaStream(target.getTracks()));
+        };
+
+        const handleConnectivityState = () => {
+          if (pcRef.current !== pc) return;
+          const connState = pc.connectionState;
+          const iceState = pc.iceConnectionState;
+
+          if (connState === 'connected' || iceState === 'connected' || iceState === 'completed') {
+            if (iceRestartTimerRef.current !== null) {
+              window.clearTimeout(iceRestartTimerRef.current);
               iceRestartTimerRef.current = null;
-              if (pcRef.current === pc && pc.connectionState !== 'connected') {
-                void createOfferAndSend(pc, activeCallId, true).catch(() => {
-                  finishCall('FAILED', 'Connection lost', true);
-                });
-              }
-            }, ICE_RESTART_DELAY_MS);
+            }
+            iceRestartCountRef.current = 0;
+            clearTimers();
+            stopRingtone();
+            setCallState('CONNECTED');
+            setStatusMessage(null);
+            setCallStartedAt((prev) => prev ?? Date.now());
+            startStatsMonitor(pc);
+            void emitSignal({ event: 'call:connected', callId: activeCallId });
+          } else if (connState === 'failed' || iceState === 'failed') {
+            if (isCallerRef.current && iceRestartCountRef.current < MAX_ICE_RESTARTS) {
+              iceRestartCountRef.current += 1;
+              setCallState('RECONNECTING');
+              setStatusMessage('Recovering connection…');
+              void createOfferAndSend(pc, activeCallId, true).catch(() => {
+                finishCall('FAILED', getFailureMessage(), true);
+              });
+            } else if (!isCallerRef.current && iceRestartCountRef.current < MAX_ICE_RESTARTS) {
+              setCallState('RECONNECTING');
+              setStatusMessage('Reconnecting…');
+            } else {
+              finishCall('FAILED', getFailureMessage(), true);
+            }
+          } else if (connState === 'disconnected' || iceState === 'disconnected') {
+            setCallState('RECONNECTING');
+            setStatusMessage('Reconnecting…');
+            void emitSignal({ event: 'call:disconnected', callId: activeCallId });
+            if (isCallerRef.current && iceRestartTimerRef.current === null) {
+              iceRestartTimerRef.current = window.setTimeout(() => {
+                iceRestartTimerRef.current = null;
+                if (
+                  pcRef.current === pc &&
+                  pc.connectionState !== 'connected' &&
+                  iceRestartCountRef.current < MAX_ICE_RESTARTS
+                ) {
+                  iceRestartCountRef.current += 1;
+                  void createOfferAndSend(pc, activeCallId, true).catch(() => {
+                    finishCall('FAILED', getFailureMessage(), true);
+                  });
+                }
+              }, ICE_RESTART_DELAY_MS);
+            }
           }
-        }
-      };
+        };
 
-      pc.onconnectionstatechange = handleConnectivityState;
-      pc.oniceconnectionstatechange = handleConnectivityState;
+        pc.onconnectionstatechange = handleConnectivityState;
+        pc.oniceconnectionstatechange = handleConnectivityState;
 
-      return pc;
+        return pc;
+      })();
+
+      pcReadyPromiseRef.current = setupPromise;
+      return setupPromise;
     },
     [
       applyVideoBitrate,
@@ -754,6 +881,7 @@ export function useCallSession({
       createOfferAndSend,
       emitSignal,
       finishCall,
+      getFailureMessage,
       startStatsMonitor,
       stopRingtone,
     ]
@@ -785,7 +913,6 @@ export function useCallSession({
         return;
       }
 
-      // Check Maximum Privacy Mode fail-closed before requesting camera/mic
       if (maxPrivacyRef.current) {
         const creds = await fetchIceCredentials();
         setIceInfo(creds);
@@ -798,7 +925,6 @@ export function useCallSession({
         }
       }
 
-      // Request permissions BEFORE notifying remote peer
       let stream: MediaStream;
       try {
         stream = await acquireLocalMedia(requestedType, facingModeRef.current);
@@ -811,7 +937,9 @@ export function useCallSession({
       localStreamRef.current = stream;
       setLocalStream(stream);
       setCallId(newCallId);
+      callIdRef.current = newCallId;
       setCallType(requestedType);
+      callTypeRef.current = requestedType;
       setAudioMuted(false);
       setVideoMuted(false);
       setRemoteMedia({ audioMuted: false, videoMuted: false });
@@ -824,12 +952,16 @@ export function useCallSession({
       ringtoneRef.current = startRingtone('outgoing');
 
       ringTimerRef.current = window.setTimeout(() => {
-        if (callIdRef.current === newCallId && (callStateRef.current === 'OUTGOING' || callStateRef.current === 'RINGING')) {
+        if (
+          callIdRef.current === newCallId &&
+          (callStateRef.current === 'OUTGOING' || callStateRef.current === 'RINGING')
+        ) {
           void emitSignal({ event: 'call:timeout', callId: newCallId });
           finishCall('ENDED', 'No answer', false);
         }
       }, RING_TIMEOUT_MS);
 
+      // Ring remote peer immediately
       await emitSignal({
         event: 'call:request',
         callId: newCallId,
@@ -838,8 +970,23 @@ export function useCallSession({
         callerAvatarColor: currentSelf.avatarColor,
         callType: requestedType,
       });
+
+      // Pre-warm PeerConnection, offer SDP, and STUN/ICE candidates WHILE ringing
+      // so Accept -> Connected takes ~0.5s on stable internet
+      prepareOfferPromiseRef.current = (async () => {
+        try {
+          const pc = await buildPeerConnection(newCallId, stream, true);
+          if (callIdRef.current !== newCallId) return null;
+          const prepared = await createOfferPayload(pc, newCallId, false);
+          if (callIdRef.current !== newCallId || !prepared) return null;
+          preparedOfferRef.current = prepared;
+          return prepared;
+        } catch {
+          return null;
+        }
+      })();
     },
-    [acquireLocalMedia, emitSignal, finishCall, onNotify]
+    [acquireLocalMedia, buildPeerConnection, createOfferPayload, emitSignal, finishCall, onNotify]
   );
 
   const acceptIncomingCall = useCallback(async () => {
@@ -884,7 +1031,9 @@ export function useCallSession({
     localStreamRef.current = stream;
     setLocalStream(stream);
     setCallType(incoming.callType);
+    callTypeRef.current = incoming.callType;
     setCallId(incoming.callId);
+    callIdRef.current = incoming.callId;
     setAudioMuted(false);
     setVideoMuted(false);
     setRemoteMedia({ audioMuted: false, videoMuted: false });
@@ -895,7 +1044,7 @@ export function useCallSession({
     setCallState('CONNECTING');
 
     try {
-      await buildPeerConnection(incoming.callId, stream);
+      await buildPeerConnection(incoming.callId, stream, false);
       await emitSignal({
         event: 'call:accepted',
         callId: incoming.callId,
@@ -1081,34 +1230,27 @@ export function useCallSession({
     [onNotify]
   );
 
-  // Incoming signaling handler (called by useChatSession on encrypted call_signal)
   const handleCallSignal = useCallback(
     async (signal: CallSignalPayload) => {
       const currentSession = sessionRef.current;
       const currentSelf = selfRef.current;
       if (!currentSession || !currentSelf) return;
 
-      // Room and self validation
       if (signal.roomId !== currentSession.roomId) return;
       if (signal.senderId === currentSelf.id) return;
 
-      // Replay protection (monotonic seq per sender)
-      const prevSeq = lastSeqBySenderRef.current.get(signal.senderId) ?? 0;
-      if (signal.seq <= prevSeq) return;
-      lastSeqBySenderRef.current.set(signal.senderId, signal.seq);
+      // Sliding-window replay guard: rejects exact duplicates while allowing out-of-order delivery
+      if (!markSeqSeen(signal.senderId, signal.seq)) return;
 
       switch (signal.event) {
         case 'call:request': {
-          // Reject stale invitations
           if (Date.now() - signal.sentAt > INVITE_FRESHNESS_MS) return;
 
-          // Reject if already in a call (duplicate/busy guard)
           if (callStateRef.current !== 'IDLE') {
             void emitSignal({ event: 'call:busy', callId: signal.callId });
             return;
           }
 
-          // Enforce 1-to-1 calling
           if (peerCountRef.current > 1) {
             void emitSignal({
               event: 'call:rejected',
@@ -1127,7 +1269,9 @@ export function useCallSession({
             callType: signal.callType,
           });
           setCallId(signal.callId);
+          callIdRef.current = signal.callId;
           setCallType(signal.callType);
+          callTypeRef.current = signal.callType;
           activePeerIdRef.current = signal.senderId;
           setMinimized(false);
           setCallState('INCOMING');
@@ -1163,15 +1307,33 @@ export function useCallSession({
           setStatusMessage('Connecting…');
           setCallState('CONNECTING');
 
-          const stream = localStreamRef.current;
-          if (!stream) {
-            finishCall('FAILED', 'Local media stream unavailable', true);
-            return;
-          }
-
           try {
-            const pc = await buildPeerConnection(signal.callId, stream);
-            await createOfferAndSend(pc, signal.callId, false);
+            let prepared = preparedOfferRef.current;
+            if (!prepared && prepareOfferPromiseRef.current) {
+              prepared = await prepareOfferPromiseRef.current;
+            }
+
+            if (prepared && prepared.callId === signal.callId && pcRef.current) {
+              // Fast path (~0.5s): offer and local ICE candidates were pre-gathered while ringing!
+              offerSentRef.current = true;
+              await emitSignal({
+                event: 'call:offer',
+                callId: prepared.callId,
+                sdp: prepared.sdp,
+                dtlsFingerprint: prepared.dtlsFingerprint,
+                authTag: prepared.authTag,
+                iceRestart: false,
+              });
+              flushQueuedOutgoingIce(signal.callId);
+            } else {
+              const stream = localStreamRef.current;
+              if (!stream) {
+                finishCall('FAILED', 'Local media stream unavailable', true);
+                return;
+              }
+              const pc = await buildPeerConnection(signal.callId, stream, true);
+              await createOfferAndSend(pc, signal.callId, false);
+            }
           } catch (error) {
             const message = error instanceof Error ? error.message : 'Failed to start call';
             onNotify(message, 'danger');
@@ -1212,16 +1374,19 @@ export function useCallSession({
             return;
           }
 
-          const pc = pcRef.current;
-          if (!pc) return;
+          // Wait if PeerConnection is still finalizing setup on the receiver side
+          let pc = pcRef.current;
+          if (!pc && pcReadyPromiseRef.current) {
+            pc = await pcReadyPromiseRef.current;
+          }
+          if (!pc || callIdRef.current !== signal.callId) return;
 
           const sdpFingerprint = extractDtlsFingerprint(signal.sdp);
           if (!sdpFingerprint || sdpFingerprint !== signal.dtlsFingerprint.toUpperCase()) {
-            finishCall('FAILED', 'Call security check failed (fingerprint mismatch)', true);
+            finishCall('FAILED', 'Call security check failed', true);
             return;
           }
 
-          // Verify HMAC-SHA256 DTLS identity binding tag
           const validTag = await verifyCallAuthTag(
             currentSession.keyString,
             signal.callId,
@@ -1234,7 +1399,6 @@ export function useCallSession({
             return;
           }
 
-          // Reject unexpected DTLS certificate change on renegotiation/ICE restart
           if (
             remoteFingerprintRef.current &&
             remoteFingerprintRef.current !== sdpFingerprint
@@ -1245,8 +1409,10 @@ export function useCallSession({
           remoteFingerprintRef.current = sdpFingerprint;
 
           try {
-            await pc.setRemoteDescription(new RTCSessionDescription({ type: 'offer', sdp: signal.sdp }));
-            await flushPendingIceCandidates(pc);
+            await pc.setRemoteDescription(
+              new RTCSessionDescription({ type: 'offer', sdp: signal.sdp })
+            );
+            await flushPendingRemoteIceCandidates(pc);
 
             const answer = await pc.createAnswer();
             await pc.setLocalDescription(answer);
@@ -1298,7 +1464,7 @@ export function useCallSession({
 
           const sdpFingerprint = extractDtlsFingerprint(signal.sdp);
           if (!sdpFingerprint || sdpFingerprint !== signal.dtlsFingerprint.toUpperCase()) {
-            finishCall('FAILED', 'Call security check failed (fingerprint mismatch)', true);
+            finishCall('FAILED', 'Call security check failed', true);
             return;
           }
 
@@ -1324,8 +1490,10 @@ export function useCallSession({
           remoteFingerprintRef.current = sdpFingerprint;
 
           try {
-            await pc.setRemoteDescription(new RTCSessionDescription({ type: 'answer', sdp: signal.sdp }));
-            await flushPendingIceCandidates(pc);
+            await pc.setRemoteDescription(
+              new RTCSessionDescription({ type: 'answer', sdp: signal.sdp })
+            );
+            await flushPendingRemoteIceCandidates(pc);
 
             if (localFingerprintRef.current) {
               const safety = await computeCallSafetyCode(
@@ -1355,8 +1523,8 @@ export function useCallSession({
 
           const pc = pcRef.current;
           if (!pc || !pc.remoteDescription) {
-            if (pendingIceRef.current.length < 120) {
-              pendingIceRef.current.push(candidateInit);
+            if (pendingRemoteIceRef.current.length < 150) {
+              pendingRemoteIceRef.current.push(candidateInit);
             }
             return;
           }
@@ -1410,23 +1578,27 @@ export function useCallSession({
       createOfferAndSend,
       emitSignal,
       finishCall,
-      flushPendingIceCandidates,
+      flushPendingRemoteIceCandidates,
+      flushQueuedOutgoingIce,
+      markSeqSeen,
       onNotify,
       stopRingtone,
     ]
   );
 
-  // Immediately terminate active call & release mic/camera when leaving room
   const forceTerminateForRoomExit = useCallback(() => {
     const currentCallId = callIdRef.current;
     if (currentCallId && callStateRef.current !== 'IDLE') {
-      void emitSignal({ event: 'call:ended', callId: currentCallId, reason: 'Participant left room' });
+      void emitSignal({
+        event: 'call:ended',
+        callId: currentCallId,
+        reason: 'Participant left room',
+      });
     }
     resetToIdle();
-    lastSeqBySenderRef.current.clear();
+    seenSeqsBySenderRef.current.clear();
   }, [emitSignal, resetToIdle]);
 
-  // Recover gracefully when session clears or component unmounts
   useEffect(() => {
     if (!session && callStateRef.current !== 'IDLE') {
       resetToIdle();

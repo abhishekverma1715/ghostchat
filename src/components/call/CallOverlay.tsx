@@ -222,7 +222,7 @@ export function CallOverlay({
   return (
     <>
       {/* Persistent audio output stays live even while call UI is minimized */}
-      <audio ref={remoteAudioRef} autoPlay playsInline className="hidden" />
+      <audio ref={remoteAudioRef} autoPlay playsInline className="sr-only" />
 
       {visible && (
         <div
@@ -274,13 +274,13 @@ export function CallOverlay({
                 </div>
                 <div className="mt-0.5 flex items-center gap-2 text-[12px] text-white/75 tabular-nums">
                   <span>{label}</span>
-                  {dtlsVerified && safetyCode && (
+                  {dtlsVerified && (
                     <span
-                      title="DTLS-SRTP certificate fingerprint verified against room key"
-                      className="inline-flex items-center gap-1 text-teal-300 font-mono text-[11px]"
+                      title={safetyCode ? `Session verified (${safetyCode})` : 'DTLS-SRTP encrypted call'}
+                      className="inline-flex items-center gap-1 text-teal-300 text-[11.5px]"
                     >
                       <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
-                      <span>{safetyCode}</span>
+                      <span>Encrypted</span>
                     </span>
                   )}
                 </div>
@@ -320,14 +320,12 @@ export function CallOverlay({
               <p className="mt-1.5 text-[14px] text-white/70 tabular-nums">{label}</p>
 
               {dtlsVerified && (
-                <div className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/8 border border-white/12 px-3 py-1 text-[11.5px] text-white/80">
+                <div
+                  title={safetyCode ? `Session verified (${safetyCode})` : 'DTLS-SRTP encrypted'}
+                  className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/8 border border-white/12 px-3 py-1 text-[11.5px] text-white/80"
+                >
                   <Lock className="h-3 w-3 text-teal-400" aria-hidden="true" />
-                  <span>DTLS-SRTP encrypted</span>
-                  {safetyCode && (
-                    <span className="font-mono text-teal-300 tabular-nums">
-                      · {safetyCode}
-                    </span>
-                  )}
+                  <span>End-to-end encrypted</span>
                 </div>
               )}
 

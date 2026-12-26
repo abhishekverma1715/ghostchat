@@ -1,3 +1,5 @@
+import type { CallSignalPayload } from './call';
+
 export type ThemeMode = 'light' | 'dark';
 
 export type AppView = 'landing' | 'chat' | 'ended';
@@ -121,6 +123,11 @@ export type WirePayload =
       type: 'leave';
       senderId: string;
       senderName: string;
+    }
+  | {
+      type: 'call_signal';
+      senderId: string;
+      signal: CallSignalPayload;
     };
 
 /**

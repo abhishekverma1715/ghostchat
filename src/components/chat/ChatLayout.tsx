@@ -9,10 +9,64 @@ import type {
   SessionInfo,
   ThemeMode,
 } from '../../types/chat';
+import type {
+  CallState,
+  CallStatsSnapshot,
+  CallType,
+  IceCredentialsResponse,
+  MediaDeviceOption,
+  RemoteMediaState,
+} from '../../types/call';
 import { ChatHeader } from './ChatHeader';
 import { ChatSidebar } from './ChatSidebar';
 import { MessageList } from './MessageList';
 import { MessageComposer } from './MessageComposer';
+import { ActiveCallBar } from '../call/ActiveCallBar';
+import { IncomingCallModal } from '../call/IncomingCallModal';
+import { CallOverlay } from '../call/CallOverlay';
+
+interface IncomingCallData {
+  callId: string;
+  callerId: string;
+  callerName: string;
+  callerInitials: string;
+  callerAvatarColor: string;
+  callType: CallType;
+}
+
+interface CallControlsProps {
+  callState: CallState;
+  callType: CallType;
+  incomingCall: IncomingCallData | null;
+  statusMessage: string | null;
+  localStream: MediaStream | null;
+  remoteStream: MediaStream | null;
+  audioMuted: boolean;
+  videoMuted: boolean;
+  remoteMedia: RemoteMediaState;
+  facingMode: 'user' | 'environment';
+  elapsedMs: number;
+  stats: CallStatsSnapshot;
+  safetyCode: string | null;
+  dtlsVerified: boolean;
+  minimized: boolean;
+  devices: MediaDeviceOption[];
+  selectedAudioIn: string;
+  selectedVideoIn: string;
+  selectedAudioOut: string;
+  iceInfo: IceCredentialsResponse | null;
+  maximumPrivacyMode: boolean;
+  onSetMinimized: (minimized: boolean) => void;
+  onSetMaximumPrivacyMode: (enabled: boolean) => void;
+  onStartCall: (type: CallType) => void;
+  onAcceptIncoming: () => void;
+  onRejectIncoming: () => void;
+  onEndCall: () => void;
+  onToggleMute: () => void;
+  onToggleVideo: () => void;
+  onSwitchCamera: () => void;
+  onSelectDevice: (kind: 'audioinput' | 'videoinput' | 'audiooutput', deviceId: string) => void;
+}
 
 interface ChatLayoutProps {
   session: SessionInfo;
@@ -25,6 +79,7 @@ interface ChatLayoutProps {
   peerTyping: boolean;
   replyTarget: ReplyReference | null;
   theme: ThemeMode;
+  call: CallControlsProps;
   onToggleTheme: () => void;
   onSend: (text: string) => void;
   onTyping: (isTyping: boolean) => void;
@@ -48,6 +103,7 @@ export function ChatLayout({
   peerTyping,
   replyTarget,
   theme,
+  call,
   onToggleTheme,
   onSend,
   onTyping,
@@ -92,6 +148,12 @@ export function ChatLayout({
   }, []);
 
   const userMessageCount = messages.filter((m) => m.kind === 'text').length;
+  const canStartCall =
+    !session.demoMode && Boolean(peer?.online) && peerCount === 1 && call.callState === 'IDLE';
+  const hasCallOverlay =
+    call.callState !== 'IDLE' && call.callState !== 'INCOMING';
+  const showActiveBar = hasCallOverlay && call.minimized;
+  const showOverlay = hasCallOverlay && !call.minimized;
 
   return (
     <div
@@ -111,6 +173,9 @@ export function ChatLayout({
           peerTyping={peerTyping}
           messageCount={userMessageCount}
           theme={theme}
+          iceInfo={call.iceInfo}
+          maximumPrivacyMode={call.maximumPrivacyMode}
+          onToggleMaximumPrivacyMode={call.onSetMaximumPrivacyMode}
           onToggleTheme={onToggleTheme}
           onOpenInvite={onOpenInvite}
           onLeave={onRequestLeave}
@@ -143,6 +208,9 @@ export function ChatLayout({
               peerTyping={peerTyping}
               messageCount={userMessageCount}
               theme={theme}
+              iceInfo={call.iceInfo}
+              maximumPrivacyMode={call.maximumPrivacyMode}
+              onToggleMaximumPrivacyMode={call.onSetMaximumPrivacyMode}
               onToggleTheme={onToggleTheme}
               onOpenInvite={() => {
                 setDrawerOpen(false);
@@ -167,10 +235,32 @@ export function ChatLayout({
           connectionState={connectionState}
           relayStatus={relayStatus}
           peerTyping={peerTyping}
+          canStartCall={canStartCall}
+          inActiveCall={hasCallOverlay}
+          onStartCall={(type) => {
+            if (hasCallOverlay) {
+              call.onSetMinimized(false);
+            } else {
+              call.onStartCall(type);
+            }
+          }}
           onOpenInfo={() => setDrawerOpen(true)}
           onOpenInvite={onOpenInvite}
           onLeave={onRequestLeave}
         />
+
+        {showActiveBar && (
+          <ActiveCallBar
+            peerName={peer?.name ?? 'Participant'}
+            callType={call.callType}
+            callState={call.callState}
+            elapsedMs={call.elapsedMs}
+            audioMuted={call.audioMuted}
+            onExpand={() => call.onSetMinimized(false)}
+            onToggleMute={call.onToggleMute}
+            onEnd={call.onEndCall}
+          />
+        )}
 
         <MessageList
           messages={messages}
@@ -196,6 +286,48 @@ export function ChatLayout({
           onTyping={onTyping}
         />
       </main>
+
+      {call.callState === 'INCOMING' && call.incomingCall && (
+        <IncomingCallModal
+          callerName={call.incomingCall.callerName}
+          callerInitials={call.incomingCall.callerInitials}
+          callerAvatarColor={call.incomingCall.callerAvatarColor}
+          callType={call.incomingCall.callType}
+          onAccept={call.onAcceptIncoming}
+          onReject={call.onRejectIncoming}
+        />
+      )}
+
+      <CallOverlay
+        visible={showOverlay}
+        peerName={peer?.name ?? call.incomingCall?.callerName ?? 'Participant'}
+        peerInitials={peer?.initials ?? call.incomingCall?.callerInitials ?? 'GC'}
+        peerAvatarColor={peer?.avatarColor ?? call.incomingCall?.callerAvatarColor ?? '#64748B'}
+        callState={call.callState}
+        callType={call.callType}
+        statusMessage={call.statusMessage}
+        localStream={call.localStream}
+        remoteStream={call.remoteStream}
+        audioMuted={call.audioMuted}
+        videoMuted={call.videoMuted}
+        remoteMedia={call.remoteMedia}
+        facingMode={call.facingMode}
+        elapsedMs={call.elapsedMs}
+        stats={call.stats}
+        safetyCode={call.safetyCode}
+        dtlsVerified={call.dtlsVerified}
+        maximumPrivacyMode={call.maximumPrivacyMode}
+        devices={call.devices}
+        selectedAudioIn={call.selectedAudioIn}
+        selectedVideoIn={call.selectedVideoIn}
+        selectedAudioOut={call.selectedAudioOut}
+        onMinimize={() => call.onSetMinimized(true)}
+        onToggleMute={call.onToggleMute}
+        onToggleVideo={call.onToggleVideo}
+        onSwitchCamera={call.onSwitchCamera}
+        onSelectDevice={call.onSelectDevice}
+        onEnd={call.onEndCall}
+      />
     </div>
   );
 }

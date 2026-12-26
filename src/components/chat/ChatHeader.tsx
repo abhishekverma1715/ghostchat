@@ -1,5 +1,6 @@
-import { ArrowLeft, Info, LogOut, UserPlus } from 'lucide-react';
+import { ArrowLeft, Info, LogOut, Phone, UserPlus, Video } from 'lucide-react';
 import type { ConnectionState, Participant, RelayStatus } from '../../types/chat';
+import type { CallType } from '../../types/call';
 import { ConnectionStatus } from './ConnectionStatus';
 import { EncryptionBadge } from './EncryptionBadge';
 
@@ -9,6 +10,9 @@ interface ChatHeaderProps {
   connectionState: ConnectionState;
   relayStatus: RelayStatus;
   peerTyping: boolean;
+  canStartCall: boolean;
+  inActiveCall: boolean;
+  onStartCall: (type: CallType) => void;
   onOpenInfo: () => void;
   onOpenInvite: () => void;
   onLeave: () => void;
@@ -20,6 +24,9 @@ export function ChatHeader({
   connectionState,
   relayStatus,
   peerTyping,
+  canStartCall,
+  inActiveCall,
+  onStartCall,
   onOpenInfo,
   onOpenInvite,
   onLeave,
@@ -80,9 +87,46 @@ export function ChatHeader({
         </button>
       </div>
 
-      {/* Right: Encryption badge + Actions */}
-      <div className="flex items-center gap-1 sm:gap-1.5 shrink-0">
-        <EncryptionBadge compact label="E2EE" className="hidden sm:inline-flex mr-1" />
+      {/* Right: Call actions + Encryption badge + Actions */}
+      <div className="flex items-center gap-0.5 sm:gap-1 shrink-0">
+        {peer && (
+          <>
+            <button
+              type="button"
+              disabled={!canStartCall && !inActiveCall}
+              onClick={() => onStartCall('audio')}
+              aria-label="Start encrypted audio call"
+              title={
+                inActiveCall
+                  ? 'Call active'
+                  : canStartCall
+                    ? 'Audio call'
+                    : 'Calls require exactly two online participants'
+              }
+              className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors disabled:opacity-40"
+            >
+              <Phone className="h-[17px] w-[17px]" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={!canStartCall && !inActiveCall}
+              onClick={() => onStartCall('video')}
+              aria-label="Start encrypted video call"
+              title={
+                inActiveCall
+                  ? 'Call active'
+                  : canStartCall
+                    ? 'Video call'
+                    : 'Calls require exactly two online participants'
+              }
+              className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors disabled:opacity-40"
+            >
+              <Video className="h-[18px] w-[18px]" aria-hidden="true" />
+            </button>
+          </>
+        )}
+
+        <EncryptionBadge compact label="E2EE" className="hidden lg:inline-flex mx-1" />
 
         {!peer && (
           <button

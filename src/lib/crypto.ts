@@ -138,3 +138,77 @@ export function generateRoomCode(): string {
   }
   return `${raw.slice(0, 4)}-${raw.slice(4, 8)}`;
 }
+
+/**
+ * Extracts the SHA-256 DTLS certificate fingerprint from a WebRTC SDP string.
+ */
+export function extractDtlsFingerprint(sdp: string | undefined | null): string | null {
+  if (!sdp) return null;
+  const match = sdp.match(/^a=fingerprint:sha-256\s+([0-9A-Fa-f:]+)\s*$/m);
+  return match ? match[1].toUpperCase() : null;
+}
+
+function timingSafeEqualHex(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+/**
+ * Computes an HMAC-SHA256 binding tag tying a WebRTC DTLS fingerprint to the
+ * shared room key, callId, and participant senderId.
+ */
+export async function computeCallAuthTag(
+  keyString: string,
+  callId: string,
+  senderId: string,
+  dtlsFingerprint: string
+): Promise<string> {
+  const rawKey = base64UrlToBytes(keyString);
+  const hmacKey = await crypto.subtle.importKey(
+    'raw',
+    rawKey,
+    { name: 'HMAC', hash: 'SHA-256' },
+    false,
+    ['sign']
+  );
+  const msg = encoder.encode(
+    `ghostchat:call-auth:v1:${callId}:${senderId}:${dtlsFingerprint.toUpperCase()}`
+  );
+  const sig = await crypto.subtle.sign('HMAC', hmacKey, msg);
+  return bytesToHex(new Uint8Array(sig));
+}
+
+export async function verifyCallAuthTag(
+  keyString: string,
+  callId: string,
+  senderId: string,
+  dtlsFingerprint: string,
+  expectedTag: string
+): Promise<boolean> {
+  if (!dtlsFingerprint || !expectedTag) return false;
+  const computed = await computeCallAuthTag(keyString, callId, senderId, dtlsFingerprint);
+  return timingSafeEqualHex(computed, expectedTag.toLowerCase());
+}
+
+/**
+ * Produces a short canonical verification code derived from both endpoints'
+ * DTLS certificate fingerprints so participants can verify call integrity out-of-band.
+ */
+export async function computeCallSafetyCode(
+  fingerprintA: string,
+  fingerprintB: string
+): Promise<string> {
+  const ordered = [fingerprintA.toUpperCase(), fingerprintB.toUpperCase()].sort().join('|');
+  const digest = await crypto.subtle.digest(
+    'SHA-256',
+    encoder.encode(`ghostchat:dtls-safety:v1:${ordered}`)
+  );
+  const bytes = new Uint8Array(digest);
+  const g1 = bytes[0].toString(16).padStart(2, '0') + bytes[1].toString(16).padStart(2, '0');
+  const g2 = bytes[2].toString(16).padStart(2, '0') + bytes[3].toString(16).padStart(2, '0');
+  return `${g1.toUpperCase()} · ${g2.toUpperCase()}`;
+}

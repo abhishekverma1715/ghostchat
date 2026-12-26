@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { useTheme } from './hooks/useTheme';
 import { useToast } from './hooks/useToast';
 import { useChatSession } from './hooks/useChatSession';
+import { useCallSession } from './hooks/useCallSession';
 import { LandingPage } from './components/landing/LandingPage';
 import { ChatLayout } from './components/chat/ChatLayout';
 import { SessionEndedScreen } from './components/chat/SessionEndedScreen';
@@ -15,6 +16,26 @@ export function App() {
   const { theme, toggleTheme } = useTheme();
   const { toasts, showToast, dismissToast } = useToast();
   const chat = useChatSession({ onNotify: showToast });
+  const call = useCallSession({
+    session: chat.session,
+    self: chat.self,
+    peer: chat.peer,
+    peerCount: chat.peerCount,
+    sendSignal: chat.sendCallSignal,
+    onNotify: showToast,
+  });
+
+  const { setCallSignalHandler } = chat;
+  const { handleCallSignal } = call;
+
+  useEffect(() => {
+    setCallSignalHandler((signal) => {
+      void handleCallSignal(signal);
+    });
+    return () => {
+      setCallSignalHandler(null);
+    };
+  }, [handleCallSignal, setCallSignalHandler]);
 
   const [createOpen, setCreateOpen] = useState(false);
   const [joinOpen, setJoinOpen] = useState(false);
@@ -49,11 +70,15 @@ export function App() {
     [showToast]
   );
 
+  const { forceTerminateForRoomExit } = call;
+  const { leaveSession } = chat;
+
   const handleConfirmLeave = useCallback(() => {
     setLeaveOpen(false);
     setInviteOpen(false);
-    chat.leaveSession();
-  }, [chat]);
+    forceTerminateForRoomExit();
+    leaveSession();
+  }, [forceTerminateForRoomExit, leaveSession]);
 
   return (
     <>
@@ -78,6 +103,39 @@ export function App() {
           peerTyping={chat.peerTyping}
           replyTarget={chat.replyTarget}
           theme={theme}
+          call={{
+            callState: call.callState,
+            callType: call.callType,
+            incomingCall: call.incomingCall,
+            statusMessage: call.statusMessage,
+            localStream: call.localStream,
+            remoteStream: call.remoteStream,
+            audioMuted: call.audioMuted,
+            videoMuted: call.videoMuted,
+            remoteMedia: call.remoteMedia,
+            facingMode: call.facingMode,
+            elapsedMs: call.elapsedMs,
+            stats: call.stats,
+            safetyCode: call.safetyCode,
+            dtlsVerified: call.dtlsVerified,
+            minimized: call.minimized,
+            devices: call.devices,
+            selectedAudioIn: call.selectedAudioIn,
+            selectedVideoIn: call.selectedVideoIn,
+            selectedAudioOut: call.selectedAudioOut,
+            iceInfo: call.iceInfo,
+            maximumPrivacyMode: call.maximumPrivacyMode,
+            onSetMinimized: call.setMinimized,
+            onSetMaximumPrivacyMode: call.setMaximumPrivacyMode,
+            onStartCall: (type) => void call.startCall(type),
+            onAcceptIncoming: () => void call.acceptIncomingCall(),
+            onRejectIncoming: call.rejectIncomingCall,
+            onEndCall: call.endOrCancelCall,
+            onToggleMute: call.toggleMute,
+            onToggleVideo: call.toggleVideo,
+            onSwitchCamera: () => void call.switchCamera(),
+            onSelectDevice: (kind, id) => void call.selectDevice(kind, id),
+          }}
           onToggleTheme={toggleTheme}
           onSend={chat.sendMessage}
           onTyping={chat.notifyTyping}

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import type { CallSignalPayload } from '../types/call';
 import type {
   AppView,
   ChatMessage,
@@ -87,6 +88,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
   const lastTypingSentRef = useRef(0);
   const autoHashCheckedRef = useRef(false);
   const sessionGenRef = useRef(0);
+  const callSignalHandlerRef = useRef<((signal: CallSignalPayload) => void) | null>(null);
 
   sessionRef.current = session;
   selfRef.current = self;
@@ -362,6 +364,10 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
           } else {
             syncPrimaryPeer();
           }
+          break;
+        }
+        case 'call_signal': {
+          callSignalHandlerRef.current?.(payload.signal);
           break;
         }
       }
@@ -675,6 +681,23 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
     }
   }, []);
 
+  const sendCallSignal = useCallback(async (signal: CallSignalPayload) => {
+    const currentSelf = selfRef.current;
+    if (!currentSelf || demoPeerRef.current || !transportRef.current) return;
+    await transportRef.current.send({
+      type: 'call_signal',
+      senderId: currentSelf.id,
+      signal,
+    });
+  }, []);
+
+  const setCallSignalHandler = useCallback(
+    (handler: ((signal: CallSignalPayload) => void) | null) => {
+      callSignalHandlerRef.current = handler;
+    },
+    []
+  );
+
   const leaveSession = useCallback(() => {
     const currentSelf = selfRef.current;
     if (currentSelf && !demoPeerRef.current) {
@@ -773,6 +796,8 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
     sendMessage,
     notifyTyping,
     toggleReaction,
+    sendCallSignal,
+    setCallSignalHandler,
     leaveSession,
     returnHome,
     consumeInviteFlag,

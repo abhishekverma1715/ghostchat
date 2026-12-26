@@ -18,6 +18,7 @@ import type {
   SessionInfo,
   ThemeMode,
 } from '../../types/chat';
+import type { IceCredentialsResponse } from '../../types/call';
 import { formatDateTime, formatDuration } from '../../lib/format';
 import { BrandLogo } from '../ui/BrandLogo';
 import { Button } from '../ui/Button';
@@ -34,6 +35,9 @@ interface ChatSidebarProps {
   peerTyping: boolean;
   messageCount: number;
   theme: ThemeMode;
+  iceInfo: IceCredentialsResponse | null;
+  maximumPrivacyMode: boolean;
+  onToggleMaximumPrivacyMode: (enabled: boolean) => void;
   onToggleTheme: () => void;
   onOpenInvite: () => void;
   onLeave: () => void;
@@ -50,6 +54,9 @@ export function ChatSidebar({
   peerTyping,
   messageCount,
   theme,
+  iceInfo,
+  maximumPrivacyMode,
+  onToggleMaximumPrivacyMode,
   onToggleTheme,
   onOpenInvite,
   onLeave,
@@ -309,6 +316,46 @@ export function ChatSidebar({
               </dd>
             </div>
           </dl>
+        </section>
+
+        {/* Call Privacy */}
+        <section className="px-4 py-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-[11.5px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Call Privacy
+            </h2>
+            <span
+              className={`text-[11px] font-medium ${
+                iceInfo?.turnConfigured ? 'text-[var(--online)]' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              {iceInfo?.turnConfigured ? 'TURN Ready' : 'STUN Only'}
+            </span>
+          </div>
+
+          <label className="flex items-start justify-between gap-3 cursor-pointer">
+            <div className="min-w-0">
+              <div className="text-[13px] font-medium text-[var(--text-primary)]">
+                Maximum Privacy Mode
+              </div>
+              <p className="mt-0.5 text-[11.5px] leading-relaxed text-[var(--text-muted)]">
+                Forces TURN relay-only calls to hide your IP from the peer. May add latency.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={maximumPrivacyMode}
+              onChange={(e) => onToggleMaximumPrivacyMode(e.target.checked)}
+              aria-label="Enable maximum privacy relay-only calling"
+              className="mt-1 h-4 w-4 shrink-0 accent-[var(--accent)]"
+            />
+          </label>
+
+          {maximumPrivacyMode && iceInfo && !iceInfo.turnConfigured && (
+            <p className="rounded-md bg-[var(--warning-soft)] px-2.5 py-1.5 text-[11.5px] text-[var(--warning)] leading-snug">
+              TURN relay not configured. Calls will not fall back to direct P2P while this mode is on.
+            </p>
+          )}
         </section>
 
         {/* Privacy note */}

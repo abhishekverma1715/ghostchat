@@ -3,6 +3,7 @@ import { useTheme } from './hooks/useTheme';
 import { useToast } from './hooks/useToast';
 import { useChatSession } from './hooks/useChatSession';
 import { useCallSession } from './hooks/useCallSession';
+import { shareInviteLink } from './lib/share';
 import { LandingPage } from './components/landing/LandingPage';
 import { ChatLayout } from './components/chat/ChatLayout';
 import { SessionEndedScreen } from './components/chat/SessionEndedScreen';
@@ -41,6 +42,7 @@ export function App() {
   const [joinOpen, setJoinOpen] = useState(false);
   const [inviteOpen, setInviteOpen] = useState(false);
   const [leaveOpen, setLeaveOpen] = useState(false);
+  const [shareAfterCreate, setShareAfterCreate] = useState(false);
 
   const { showInviteOnEnter, view: chatView, session: chatSession, consumeInviteFlag } = chat;
 
@@ -48,8 +50,12 @@ export function App() {
     if (showInviteOnEnter && chatView === 'chat' && chatSession) {
       setInviteOpen(true);
       consumeInviteFlag();
+      if (shareAfterCreate) {
+        setShareAfterCreate(false);
+        void shareInviteLink(chatSession.inviteUrl);
+      }
     }
-  }, [showInviteOnEnter, chatView, chatSession, consumeInviteFlag]);
+  }, [showInviteOnEnter, chatView, chatSession, consumeInviteFlag, shareAfterCreate]);
 
   const handleCopyMessage = useCallback(
     async (text: string) => {
@@ -138,6 +144,7 @@ export function App() {
           }}
           onToggleTheme={toggleTheme}
           onSend={chat.sendMessage}
+          onImageError={(msg) => showToast(msg, 'danger')}
           onTyping={chat.notifyTyping}
           onReply={chat.setReplyTarget}
           onReact={chat.toggleReaction}
@@ -162,7 +169,10 @@ export function App() {
       <CreateRoomDialog
         open={createOpen}
         onClose={() => setCreateOpen(false)}
-        onCreate={chat.createRoom}
+        onCreate={async (displayName, shareImmediately) => {
+          setShareAfterCreate(Boolean(shareImmediately));
+          await chat.createRoom(displayName);
+        }}
       />
 
       <JoinRoomDialog

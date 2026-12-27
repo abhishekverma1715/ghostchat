@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { Check, CheckCheck, Clock, Copy, Reply, SmilePlus } from 'lucide-react';
-import type { ChatMessage, ReplyReference } from '../../types/chat';
+import type { ChatMessage, ImageAttachment, ReplyReference } from '../../types/chat';
 import { QUICK_REACTIONS } from '../../lib/emojis';
 import { formatTime, truncateSnippet } from '../../lib/format';
 import { cn } from '../../lib/cn';
@@ -16,6 +16,7 @@ interface MessageBubbleProps {
   onReact: (messageId: string, emoji: string) => void;
   onCopy: (text: string) => void;
   onJumpToMessage: (messageId: string) => void;
+  onOpenImage: (image: ImageAttachment, caption: string, senderName: string) => void;
 }
 
 export function MessageBubble({
@@ -28,6 +29,7 @@ export function MessageBubble({
   onReact,
   onCopy,
   onJumpToMessage,
+  onOpenImage,
 }: MessageBubbleProps) {
   const [showReactionsBar, setShowReactionsBar] = useState(false);
   const [mobileActionsOpen, setMobileActionsOpen] = useState(false);
@@ -39,7 +41,8 @@ export function MessageBubble({
       messageId: message.id,
       senderId: message.senderId,
       senderName: isOutgoing ? 'You' : message.senderName,
-      text: truncateSnippet(message.text, 100),
+      text: message.image && !message.text ? 'Photo' : truncateSnippet(message.text, 100),
+      isImage: Boolean(message.image),
     });
     setShowReactionsBar(false);
     setMobileActionsOpen(false);
@@ -57,12 +60,14 @@ export function MessageBubble({
     setMobileActionsOpen(false);
   };
 
-  const renderStatusIcon = () => {
+  const renderStatusIcon = (onDarkOverlay = false) => {
     if (!isOutgoing) return null;
+    const baseColor = onDarkOverlay ? 'text-white/90' : 'text-[var(--bubble-out-meta)]';
+    const readColor = onDarkOverlay ? 'text-sky-300' : 'text-[var(--read-tick)]';
     if (message.status === 'sending') {
       return (
         <Clock
-          className="h-3 w-3 text-[var(--bubble-out-meta)] opacity-80"
+          className={cn('h-3 w-3 opacity-85', baseColor)}
           aria-label="Sending"
         />
       );
@@ -70,7 +75,7 @@ export function MessageBubble({
     if (message.status === 'sent') {
       return (
         <Check
-          className="h-3.5 w-3.5 text-[var(--bubble-out-meta)]"
+          className={cn('h-3.5 w-3.5', baseColor)}
           aria-label="Sent"
         />
       );
@@ -78,14 +83,14 @@ export function MessageBubble({
     if (message.status === 'delivered') {
       return (
         <CheckCheck
-          className="h-3.5 w-3.5 text-[var(--bubble-out-meta)]"
+          className={cn('h-3.5 w-3.5', baseColor)}
           aria-label="Delivered"
         />
       );
     }
     return (
       <CheckCheck
-        className="h-3.5 w-3.5 text-[var(--read-tick)]"
+        className={cn('h-3.5 w-3.5', readColor)}
         aria-label="Read"
       />
     );
@@ -144,18 +149,20 @@ export function MessageBubble({
           >
             <Reply className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleCopyClick();
-            }}
-            aria-label="Copy message"
-            title="Copy"
-            className="h-7 w-7 inline-flex items-center justify-center rounded-md bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] shadow-[var(--shadow-bubble)]"
-          >
-            <Copy className="h-3.5 w-3.5" aria-hidden="true" />
-          </button>
+          {message.text && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                handleCopyClick();
+              }}
+              aria-label="Copy message"
+              title="Copy"
+              className="h-7 w-7 inline-flex items-center justify-center rounded-md bg-[var(--bg-surface)] border border-[var(--border)] text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] shadow-[var(--shadow-bubble)]"
+            >
+              <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+          )}
 
           {/* Quick reaction popover */}
           {showReactionsBar && (
@@ -194,7 +201,8 @@ export function MessageBubble({
             }
           }}
           className={cn(
-            'relative max-w-full min-w-[76px] px-3 py-1.5 shadow-[var(--shadow-bubble)] break-words',
+            'relative max-w-full min-w-[76px] shadow-[var(--shadow-bubble)] break-words',
+            message.image ? 'p-1' : 'px-3 py-1.5',
             isOutgoing
               ? cn(
                   'bg-[var(--bubble-out)] text-[var(--bubble-out-text)]',
@@ -208,7 +216,12 @@ export function MessageBubble({
         >
           {/* Optional sender label when multiple participants share the link */}
           {!isOutgoing && showSenderName && (
-            <div className="mb-0.5 text-[11.5px] font-semibold text-[var(--accent)] leading-tight truncate">
+            <div
+              className={cn(
+                'mb-0.5 text-[11.5px] font-semibold text-[var(--accent)] leading-tight truncate',
+                message.image && 'px-2 pt-1'
+              )}
+            >
               {message.senderName}
             </div>
           )}
@@ -221,34 +234,81 @@ export function MessageBubble({
                 e.stopPropagation();
                 onJumpToMessage(message.replyTo!.messageId);
               }}
-              className="mb-1.5 w-full text-left rounded-md border-l-2 border-[var(--accent)] bg-black/5 dark:bg-white/6 hover:bg-black/8 dark:hover:bg-white/10 transition-colors px-2 py-1"
+              className={cn(
+                'mb-1.5 w-full text-left rounded-md border-l-2 border-[var(--accent)] bg-black/5 dark:bg-white/6 hover:bg-black/8 dark:hover:bg-white/10 transition-colors px-2 py-1',
+                message.image && 'mx-0'
+              )}
             >
               <div className="text-[11.5px] font-semibold text-[var(--accent)] leading-tight truncate">
                 {message.replyTo.senderId === selfId ? 'You' : message.replyTo.senderName}
               </div>
               <div className="text-[12px] text-[var(--text-secondary)] truncate leading-snug">
-                {message.replyTo.text}
+                {message.replyTo.isImage && !message.replyTo.text ? 'Photo' : message.replyTo.text}
               </div>
             </button>
           )}
 
+          {/* Image attachment */}
+          {message.image && (
+            <div className="relative overflow-hidden rounded-lg bg-black/5 dark:bg-white/5">
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onOpenImage(
+                    message.image!,
+                    message.text,
+                    isOutgoing ? 'You' : message.senderName
+                  );
+                }}
+                aria-label="Open full-size image"
+                className="block w-full focus-visible:outline-none"
+              >
+                <img
+                  src={message.image.dataUrl}
+                  alt={message.text || 'Shared photo'}
+                  width={message.image.width}
+                  height={message.image.height}
+                  loading="lazy"
+                  className="block max-w-[min(300px,70vw)] max-h-[340px] w-auto h-auto object-cover rounded-lg"
+                />
+              </button>
+
+              {!message.text && (
+                <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-1 rounded-full bg-black/55 px-2 py-0.5 text-[10.5px] leading-none text-white tabular-nums select-none whitespace-nowrap">
+                  <time dateTime={new Date(message.timestamp).toISOString()}>
+                    {formatTime(message.timestamp)}
+                  </time>
+                  {renderStatusIcon(true)}
+                </span>
+              )}
+            </div>
+          )}
+
           {/* Body + inline bottom-right timestamp (flow-root keeps float contained) */}
-          <div className="flow-root text-[14.25px] leading-[1.45] whitespace-pre-wrap [overflow-wrap:anywhere]">
-            <span>{message.text}</span>
-            <span
+          {(!message.image || message.text) && (
+            <div
               className={cn(
-                'inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 text-[10.75px] leading-none tabular-nums select-none whitespace-nowrap',
-                isOutgoing
-                  ? 'text-[var(--bubble-out-meta)]'
-                  : 'text-[var(--bubble-in-meta)]'
+                'flow-root text-[14.25px] leading-[1.45] whitespace-pre-wrap [overflow-wrap:anywhere]',
+                message.image && 'px-2 pt-1.5 pb-1'
               )}
             >
-              <time dateTime={new Date(message.timestamp).toISOString()}>
-                {formatTime(message.timestamp)}
-              </time>
-              {renderStatusIcon()}
-            </span>
-          </div>
+              <span>{message.text}</span>
+              <span
+                className={cn(
+                  'inline-flex items-center gap-1 float-right ml-2.5 mt-1.5 text-[10.75px] leading-none tabular-nums select-none whitespace-nowrap',
+                  isOutgoing
+                    ? 'text-[var(--bubble-out-meta)]'
+                    : 'text-[var(--bubble-in-meta)]'
+                )}
+              >
+                <time dateTime={new Date(message.timestamp).toISOString()}>
+                  {formatTime(message.timestamp)}
+                </time>
+                {renderStatusIcon()}
+              </span>
+            </div>
+          )}
         </article>
       </div>
 

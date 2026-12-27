@@ -4,6 +4,7 @@ import type {
   AppView,
   ChatMessage,
   ConnectionState,
+  ImageAttachment,
   MessageReaction,
   Participant,
   RelayStatus,
@@ -12,6 +13,7 @@ import type {
   SessionInfo,
   WirePayload,
 } from '../types/chat';
+import { isValidImageAttachment } from '../lib/image';
 import {
   computeKeyFingerprint,
   generateId,
@@ -163,7 +165,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
   const finalizeSession = useCallback(
     (reason: SessionEndedSummary['reason']) => {
       const currentSession = sessionRef.current;
-      const userMessageCount = messagesRef.current.filter((m) => m.kind === 'text').length;
+      const userMessageCount = messagesRef.current.filter((m) => m.kind !== 'system').length;
       const durationMs = currentSession ? Date.now() - currentSession.createdAt : 0;
 
       teardownConnections();
@@ -280,12 +282,23 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
               }
             : undefined;
 
+          const validatedImage = payload.image
+            ? isValidImageAttachment(payload.image)
+              ? payload.image
+              : undefined
+            : undefined;
+
+          if (payload.image && !validatedImage) {
+            break;
+          }
+
           const incoming: ChatMessage = {
             id: payload.messageId,
-            kind: 'text',
+            kind: validatedImage ? 'image' : 'text',
             senderId: payload.senderId,
             senderName: payload.senderName,
             text: payload.text,
+            image: validatedImage,
             timestamp: payload.timestamp,
             replyTo: resolvedReply,
             reactions: [],
@@ -551,10 +564,15 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
   }, [handleIncomingPayload, stopPresenceTimers]);
 
   const sendMessage = useCallback(
-    (rawText: string) => {
+    (rawText: string, image?: ImageAttachment) => {
       const text = rawText.trim();
       const currentSelf = selfRef.current;
-      if (!text || !currentSelf) return;
+      if ((!text && !image) || !currentSelf) return;
+
+      if (image && !isValidImageAttachment(image)) {
+        onNotify('Invalid or unsupported image attachment.', 'danger');
+        return;
+      }
 
       if (text.length > MAX_MESSAGE_LENGTH) {
         onNotify(`Messages are limited to ${MAX_MESSAGE_LENGTH.toLocaleString()} characters.`, 'warning');
@@ -567,10 +585,11 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
 
       const newMessage: ChatMessage = {
         id: messageId,
-        kind: 'text',
+        kind: image ? 'image' : 'text',
         senderId: currentSelf.id,
         senderName: currentSelf.name,
         text,
+        image,
         timestamp,
         status: 'sending',
         replyTo,
@@ -592,7 +611,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
             prev.map((m) => (m.id === messageId ? { ...m, status: 'sent' } : m))
           );
         }, 80);
-        demoPeerRef.current.notifyOutgoing(messageId, text);
+        demoPeerRef.current.notifyOutgoing(messageId, text || 'Sent a photo');
         return;
       }
 
@@ -603,6 +622,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
           senderId: currentSelf.id,
           senderName: currentSelf.name,
           text,
+          image,
           timestamp,
           replyTo,
         })
@@ -614,7 +634,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
           );
         })
         .catch(() => {
-          onNotify('Failed to send message.', 'danger');
+          onNotify(image ? 'Failed to send image.' : 'Failed to send message.', 'danger');
         });
     },
     [onNotify, replyTarget]
@@ -744,7 +764,7 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
         sendHello();
       }
       const unreadIds = messagesRef.current
-        .filter((m) => m.kind === 'text' && m.senderId !== currentSelf.id)
+        .filter((m) => m.kind !== 'system' && m.senderId !== currentSelf.id)
         .slice(-20)
         .map((m) => m.id);
       if (unreadIds.length > 0) {

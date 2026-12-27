@@ -1,14 +1,17 @@
-import { useEffect, useRef, useState } from 'react';
+import { useRef, useState, useEffect, type DragEvent } from 'react';
+import { ImagePlus } from 'lucide-react';
 import { useFocusTrap } from '../../hooks/useFocusTrap';
 import type {
   ChatMessage,
   ConnectionState,
+  ImageAttachment,
   Participant,
   RelayStatus,
   ReplyReference,
   SessionInfo,
   ThemeMode,
 } from '../../types/chat';
+import { processImageForSend } from '../../lib/image';
 import type {
   CallState,
   CallStatsSnapshot,
@@ -21,6 +24,7 @@ import { ChatHeader } from './ChatHeader';
 import { ChatSidebar } from './ChatSidebar';
 import { MessageList } from './MessageList';
 import { MessageComposer } from './MessageComposer';
+import { ImageLightbox } from './ImageLightbox';
 import { ActiveCallBar } from '../call/ActiveCallBar';
 import { IncomingCallModal } from '../call/IncomingCallModal';
 import { CallOverlay } from '../call/CallOverlay';
@@ -81,7 +85,8 @@ interface ChatLayoutProps {
   theme: ThemeMode;
   call: CallControlsProps;
   onToggleTheme: () => void;
-  onSend: (text: string) => void;
+  onSend: (text: string, image?: ImageAttachment) => void;
+  onImageError: (message: string) => void;
   onTyping: (isTyping: boolean) => void;
   onReply: (ref: ReplyReference | null) => void;
   onReact: (messageId: string, emoji: string) => void;
@@ -106,6 +111,7 @@ export function ChatLayout({
   call,
   onToggleTheme,
   onSend,
+  onImageError,
   onTyping,
   onReply,
   onReact,
@@ -116,6 +122,14 @@ export function ChatLayout({
   onCopied,
 }: ChatLayoutProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
+  const [stagedImage, setStagedImage] = useState<ImageAttachment | null>(null);
+  const [isDraggingImage, setIsDraggingImage] = useState(false);
+  const [lightbox, setLightbox] = useState<{
+    image: ImageAttachment;
+    caption: string;
+    senderName: string;
+  } | null>(null);
+  const dragDepthRef = useRef(0);
   const [viewportStyle, setViewportStyle] = useState<{ height: string; top: string } | undefined>(
     undefined
   );
@@ -147,7 +161,40 @@ export function ChatLayout({
     };
   }, []);
 
-  const userMessageCount = messages.filter((m) => m.kind === 'text').length;
+  const userMessageCount = messages.filter((m) => m.kind !== 'system').length;
+
+  const handleDragEnter = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    dragDepthRef.current += 1;
+    setIsDraggingImage(true);
+  };
+
+  const handleDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+  };
+
+  const handleDragLeave = (event: DragEvent<HTMLDivElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    dragDepthRef.current = Math.max(0, dragDepthRef.current - 1);
+    if (dragDepthRef.current === 0) {
+      setIsDraggingImage(false);
+    }
+  };
+
+  const handleDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    dragDepthRef.current = 0;
+    setIsDraggingImage(false);
+    const file = event.dataTransfer.files?.[0];
+    if (!file) return;
+    void processImageForSend(file)
+      .then((processed) => setStagedImage(processed))
+      .catch((err) =>
+        onImageError(err instanceof Error ? err.message : 'Could not process image.')
+      );
+  };
   const canStartCall =
     !session.demoMode && Boolean(peer?.online) && peerCount === 1 && call.callState === 'IDLE';
   const hasCallOverlay =
@@ -228,7 +275,21 @@ export function ChatLayout({
       )}
 
       {/* Main Conversation Column */}
-      <main className="flex-1 flex flex-col min-w-0 h-full bg-[var(--bg-surface)]">
+      <main
+        className="relative flex-1 flex flex-col min-w-0 h-full bg-[var(--bg-surface)]"
+        onDragEnter={handleDragEnter}
+        onDragOver={handleDragOver}
+        onDragLeave={handleDragLeave}
+        onDrop={handleDrop}
+      >
+        {isDraggingImage && (
+          <div className="pointer-events-none fixed md:absolute inset-0 z-30 flex items-center justify-center bg-[var(--bg-surface)]/85 border-2 border-dashed border-[var(--accent)] m-2 rounded-xl animate-fade-in">
+            <div className="flex flex-col items-center gap-2 text-[var(--accent)]">
+              <ImagePlus className="h-8 w-8" aria-hidden="true" />
+              <span className="text-[14.5px] font-semibold">Drop image to send securely</span>
+            </div>
+          </div>
+        )}
         <ChatHeader
           peer={peer}
           roomId={session.roomId}
@@ -273,6 +334,9 @@ export function ChatLayout({
           onReply={onReply}
           onReact={onReact}
           onCopy={onCopy}
+          onOpenImage={(image, caption, senderName) =>
+            setLightbox({ image, caption, senderName })
+          }
           onOpenInvite={onOpenInvite}
           onStartDemoPeer={onStartDemoPeer}
           onCopied={onCopied}
@@ -281,11 +345,21 @@ export function ChatLayout({
         <MessageComposer
           replyTarget={replyTarget}
           selfId={self.id}
+          stagedImage={stagedImage}
+          onStageImage={setStagedImage}
+          onImageError={onImageError}
           onCancelReply={() => onReply(null)}
           onSend={onSend}
           onTyping={onTyping}
         />
       </main>
+
+      <ImageLightbox
+        image={lightbox?.image ?? null}
+        caption={lightbox?.caption}
+        senderName={lightbox?.senderName}
+        onClose={() => setLightbox(null)}
+      />
 
       {call.callState === 'INCOMING' && call.incomingCall && (
         <IncomingCallModal

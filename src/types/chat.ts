@@ -30,6 +30,15 @@ export interface ReplyReference {
   senderId: string;
   senderName: string;
   text: string;
+  isImage?: boolean;
+}
+
+export interface ImageAttachment {
+  dataUrl: string;
+  width: number;
+  height: number;
+  mimeType: 'image/webp' | 'image/jpeg' | 'image/png';
+  sizeBytes: number;
 }
 
 export interface MessageReaction {
@@ -39,10 +48,11 @@ export interface MessageReaction {
 
 export interface ChatMessage {
   id: string;
-  kind: 'text' | 'system';
+  kind: 'text' | 'image' | 'system';
   senderId: string;
   senderName: string;
   text: string;
+  image?: ImageAttachment;
   timestamp: number;
   status?: MessageStatus;
   replyTo?: ReplyReference;
@@ -95,6 +105,7 @@ export type WirePayload =
       senderId: string;
       senderName: string;
       text: string;
+      image?: ImageAttachment;
       timestamp: number;
       replyTo?: ReplyReference;
     }

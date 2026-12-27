@@ -1,8 +1,21 @@
 import { useEffect, useState } from 'react';
-import { Check, Copy, ExternalLink, ShieldCheck } from 'lucide-react';
+import {
+  Check,
+  Copy,
+  ExternalLink,
+  Mail,
+  MessageCircle,
+  Send,
+  Share2,
+} from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import type { SessionInfo } from '../../types/chat';
+import {
+  buildExternalShareLinks,
+  canUseNativeShare,
+  shareInviteLink,
+} from '../../lib/share';
 
 interface InviteLinkDialogProps {
   open: boolean;
@@ -19,6 +32,7 @@ export function InviteLinkDialog({
 }: InviteLinkDialogProps) {
   const [copiedUrl, setCopiedUrl] = useState(false);
   const [copiedCode, setCopiedCode] = useState(false);
+  const nativeShareAvailable = canUseNativeShare();
 
   useEffect(() => {
     if (!open) {
@@ -28,6 +42,8 @@ export function InviteLinkDialog({
   }, [open]);
 
   if (!session) return null;
+
+  const shareLinks = buildExternalShareLinks(session.inviteUrl);
 
   const copyText = async (text: string, type: 'url' | 'code') => {
     try {
@@ -45,7 +61,7 @@ export function InviteLinkDialog({
 
     if (type === 'url') {
       setCopiedUrl(true);
-      onCopied('Invite link copied to clipboard');
+      onCopied('Invite link copied');
       window.setTimeout(() => setCopiedUrl(false), 2000);
     } else {
       setCopiedCode(true);
@@ -54,20 +70,30 @@ export function InviteLinkDialog({
     }
   };
 
+  const handleNativeShare = async () => {
+    const result = await shareInviteLink(session.inviteUrl);
+    if (result === 'shared') {
+      onCopied('Invite link shared');
+    } else if (result === 'unsupported') {
+      await copyText(session.inviteUrl, 'url');
+    }
+  };
+
   return (
     <Modal
       open={open}
       onClose={onClose}
       title="Invite a Participant"
-      description="Share this private link with one person. Anyone with the link can decrypt this session while it is open."
+      description="Share this private link with one person. Anyone with the link can join this session while it stays open."
     >
       <div className="space-y-4">
+        {/* Invite URL */}
         <div>
           <label
             htmlFor="invite-link-input"
             className="block text-[12px] font-medium uppercase tracking-wide text-[var(--text-muted)] mb-1.5"
           >
-            Encrypted invite link
+            Private invite link
           </label>
           <div className="flex items-center gap-2">
             <input
@@ -98,6 +124,53 @@ export function InviteLinkDialog({
           </div>
         </div>
 
+        {/* Direct Share to Any App */}
+        <div className="space-y-2">
+          <div className="text-[12px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
+            Share directly
+          </div>
+
+          {nativeShareAvailable && (
+            <Button
+              variant="secondary"
+              className="w-full h-10 justify-center"
+              onClick={() => void handleNativeShare()}
+            >
+              <Share2 className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+              <span>Share to any app</span>
+            </Button>
+          )}
+
+          <div className="grid grid-cols-3 gap-2">
+            <a
+              href={shareLinks.whatsapp}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-9 rounded-lg border border-[var(--border)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors"
+            >
+              <MessageCircle className="h-3.5 w-3.5 text-[#16a34a]" aria-hidden="true" />
+              <span>WhatsApp</span>
+            </a>
+            <a
+              href={shareLinks.telegram}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="h-9 rounded-lg border border-[var(--border)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors"
+            >
+              <Send className="h-3.5 w-3.5 text-[#0284c7]" aria-hidden="true" />
+              <span>Telegram</span>
+            </a>
+            <a
+              href={shareLinks.email}
+              className="h-9 rounded-lg border border-[var(--border)] bg-[var(--bg-surface-subtle)] hover:bg-[var(--bg-surface-hover)] inline-flex items-center justify-center gap-1.5 text-[12.5px] font-medium text-[var(--text-primary)] transition-colors"
+            >
+              <Mail className="h-3.5 w-3.5 text-[var(--text-secondary)]" aria-hidden="true" />
+              <span>Email</span>
+            </a>
+          </div>
+        </div>
+
+        {/* Room Code */}
         <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--border)] px-3.5 py-2.5 bg-[var(--bg-surface-subtle)]">
           <div className="min-w-0">
             <div className="text-[11px] font-medium uppercase tracking-wide text-[var(--text-muted)]">
@@ -119,21 +192,6 @@ export function InviteLinkDialog({
             )}
             <span>{copiedCode ? 'Copied' : 'Copy ID'}</span>
           </Button>
-        </div>
-
-        <div className="flex items-start gap-2.5 text-[12px] leading-relaxed text-[var(--text-secondary)]">
-          <ShieldCheck
-            className="h-4 w-4 text-[var(--accent)] shrink-0 mt-0.5"
-            aria-hidden="true"
-          />
-          <div>
-            <span className="font-medium text-[var(--text-primary)]">Key fingerprint: </span>
-            <span className="font-mono text-[11px] tabular-nums">{session.fingerprint}</span>
-            <p className="mt-1 text-[var(--text-muted)]">
-              Open this link on any phone, laptop, or second browser tab to connect
-              instantly — all messages are encrypted before leaving your device.
-            </p>
-          </div>
         </div>
 
         <div className="flex items-center justify-between gap-2 pt-1">

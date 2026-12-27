@@ -1,6 +1,11 @@
 import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import { ChevronDown, Lock } from 'lucide-react';
-import type { ChatMessage, ConnectionState, ReplyReference } from '../../types/chat';
+import type {
+  ChatMessage,
+  ConnectionState,
+  ImageAttachment,
+  ReplyReference,
+} from '../../types/chat';
 import { formatDateSeparator, isSameCalendarDay } from '../../lib/format';
 import { MessageBubble } from './MessageBubble';
 import { TypingIndicator } from './TypingIndicator';
@@ -17,6 +22,7 @@ interface MessageListProps {
   onReply: (ref: ReplyReference) => void;
   onReact: (messageId: string, emoji: string) => void;
   onCopy: (text: string) => void;
+  onOpenImage: (image: ImageAttachment, caption: string, senderName: string) => void;
   onOpenInvite: () => void;
   onStartDemoPeer: () => void;
   onCopied: (message: string) => void;
@@ -33,6 +39,7 @@ export function MessageList({
   onReply,
   onReact,
   onCopy,
+  onOpenImage,
   onOpenInvite,
   onStartDemoPeer,
   onCopied,
@@ -95,7 +102,7 @@ export function MessageList({
     }, 1250);
   }, []);
 
-  const hasTextMessages = messages.some((m) => m.kind === 'text');
+  const hasTextMessages = messages.some((m) => m.kind !== 'system');
 
   return (
     <div className="relative flex-1 min-h-0 chat-canvas">
@@ -144,7 +151,7 @@ export function MessageList({
             const isFirstInGroup =
               showDate ||
               !prev ||
-              prev.kind !== 'text' ||
+              prev.kind === 'system' ||
               prev.senderId !== message.senderId;
 
             return (
@@ -166,6 +173,7 @@ export function MessageList({
                   onReact={onReact}
                   onCopy={onCopy}
                   onJumpToMessage={handleJumpToMessage}
+                  onOpenImage={onOpenImage}
                 />
               </Fragment>
             );

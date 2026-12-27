@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Lock, RefreshCw } from 'lucide-react';
+import { Lock, RefreshCw, Share2 } from 'lucide-react';
 import { Modal } from '../ui/Modal';
 import { Button } from '../ui/Button';
 import { generateAnonymousName } from '../../lib/identity';
@@ -7,7 +7,7 @@ import { generateAnonymousName } from '../../lib/identity';
 interface CreateRoomDialogProps {
   open: boolean;
   onClose: () => void;
-  onCreate: (displayName: string) => void | Promise<void>;
+  onCreate: (displayName: string, shareImmediately?: boolean) => void | Promise<void>;
 }
 
 export function CreateRoomDialog({ open, onClose, onCreate }: CreateRoomDialogProps) {
@@ -21,16 +21,20 @@ export function CreateRoomDialog({ open, onClose, onCreate }: CreateRoomDialogPr
     }
   }, [open]);
 
-  const handleSubmit = async (event: FormEvent) => {
-    event.preventDefault();
+  const submitWithOption = async (shareImmediately: boolean) => {
     if (submitting) return;
     setSubmitting(true);
     try {
-      await onCreate(name.trim() || generateAnonymousName());
+      await onCreate(name.trim() || generateAnonymousName(), shareImmediately);
       onClose();
     } finally {
       setSubmitting(false);
     }
+  };
+
+  const handleSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void submitWithOption(false);
   };
 
   return (
@@ -78,17 +82,25 @@ export function CreateRoomDialog({ open, onClose, onCreate }: CreateRoomDialogPr
         <div className="flex items-start gap-2.5 rounded-lg bg-[var(--bg-surface-subtle)] border border-[var(--border)] px-3 py-2.5">
           <Lock className="h-4 w-4 text-[var(--accent)] shrink-0 mt-0.5" aria-hidden="true" />
           <p className="text-[12px] leading-relaxed text-[var(--text-secondary)]">
-            The decryption key lives exclusively in the invitation link&apos;s URL fragment (after{' '}
+            The decryption key lives solely inside your invite link (after{' '}
             <code className="font-mono text-[11px]">#</code>) and is wiped when you leave.
           </p>
         </div>
 
-        <div className="flex items-center justify-end gap-2 pt-1">
-          <Button variant="secondary" onClick={onClose}>
+        <div className="flex flex-wrap items-center justify-end gap-2 pt-1">
+          <Button variant="ghost" onClick={onClose}>
             Cancel
           </Button>
+          <Button
+            variant="secondary"
+            disabled={submitting}
+            onClick={() => void submitWithOption(true)}
+          >
+            <Share2 className="h-4 w-4" aria-hidden="true" />
+            <span>Create &amp; Share</span>
+          </Button>
           <Button type="submit" disabled={submitting}>
-            {submitting ? 'Generating key…' : 'Create Room'}
+            {submitting ? 'Creating…' : 'Create Room'}
           </Button>
         </div>
       </form>

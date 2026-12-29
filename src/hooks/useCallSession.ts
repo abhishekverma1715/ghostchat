@@ -18,12 +18,13 @@ import { buildTrysteroIceOptions, fetchIceCredentials } from '../services/iceCon
 
 const TRYSTERO_APP_ID = 'ghostchat-gamma-calls-v1';
 const VERIFIED_NOSTR_RELAYS = [
-  'wss://nostr-01.yakihonne.com',
-  'wss://nos.lol',
   'wss://relay.nostr.net',
+  'wss://nostr-01.yakihonne.com',
   'wss://relay.snort.social',
+  'wss://nos.lol',
   'wss://relay.primal.net',
-  'wss://relay.damus.io',
+  'wss://yabu.me',
+  'wss://relay.ditto.pub',
 ];
 const INVITE_FRESHNESS_MS = 45_000;
 const RING_TIMEOUT_MS = 40_000;
@@ -157,9 +158,11 @@ export function useCallSession({
   const callTypeRef = useRef<CallType>('audio');
   const activePeerIdRef = useRef<string | null>(null);
   const trysteroRoomRef = useRef<Room | null>(null);
+  const leavingRoomPromiseRef = useRef<Promise<void> | null>(null);
   const streamSentToPeersRef = useRef<Set<string>>(new Set());
   const localStreamRef = useRef<MediaStream | null>(null);
   const remoteStreamRef = useRef<MediaStream | null>(null);
+  const cleanupRemoteListenersRef = useRef<(() => void) | null>(null);
   const remotePeerKeyRef = useRef<string | null>(null);
   const seqOutRef = useRef(0);
   const seenSeqsBySenderRef = useRef<Map<string, { set: Set<number>; order: number[] }>>(
@@ -250,6 +253,8 @@ export function useCallSession({
   }, []);
 
   const stopAllTracks = useCallback(() => {
+    cleanupRemoteListenersRef.current?.();
+    cleanupRemoteListenersRef.current = null;
     if (localStreamRef.current) {
       localStreamRef.current.getTracks().forEach((track) => {
         track.stop();
@@ -273,6 +278,8 @@ export function useCallSession({
     streamSentToPeersRef.current.clear();
     prevBytesRef.current = null;
     prevPacketsRef.current = null;
+    cleanupRemoteListenersRef.current?.();
+    cleanupRemoteListenersRef.current = null;
 
     if (room) {
       if (localStreamRef.current) {
@@ -282,7 +289,13 @@ export function useCallSession({
           // Ignore if already torn down
         }
       }
-      void room.leave().catch(() => undefined);
+      const leaving = room.leave().catch(() => undefined);
+      leavingRoomPromiseRef.current = leaving;
+      void leaving.finally(() => {
+        if (leavingRoomPromiseRef.current === leaving) {
+          leavingRoomPromiseRef.current = null;
+        }
+      });
       devLog('trystero-room-left');
     }
   }, []);
@@ -581,6 +594,12 @@ export function useCallSession({
       const myGen = callGenRef.current;
       leaveTrysteroRoom();
 
+      // Ensure any prior room.leave() completes before calling joinRoom()
+      if (leavingRoomPromiseRef.current) {
+        await leavingRoomPromiseRef.current;
+        if (callGenRef.current !== myGen) return;
+      }
+
       const creds = await fetchIceCredentials();
       if (callGenRef.current !== myGen) return;
       setIceInfo(creds);
@@ -698,8 +717,20 @@ export function useCallSession({
             connectTimerRef.current = null;
           }
 
+          cleanupRemoteListenersRef.current?.();
+          const syncRemoteStream = () => {
+            if (callGenRef.current !== myGen) return;
+            setRemoteStream(new MediaStream(incomingStream.getTracks()));
+          };
+          incomingStream.addEventListener('addtrack', syncRemoteStream);
+          incomingStream.addEventListener('removetrack', syncRemoteStream);
+          cleanupRemoteListenersRef.current = () => {
+            incomingStream.removeEventListener('addtrack', syncRemoteStream);
+            incomingStream.removeEventListener('removetrack', syncRemoteStream);
+          };
+
           remoteStreamRef.current = incomingStream;
-          setRemoteStream(new MediaStream(incomingStream.getTracks()));
+          syncRemoteStream();
           setDtlsVerified(true);
           setCallState('CONNECTED');
           setStatusMessage(null);

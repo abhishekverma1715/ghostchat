@@ -101,6 +101,7 @@ export function CallOverlay({
 
   const [deviceMenuOpen, setDeviceMenuOpen] = useState(false);
   const [pipOffset, setPipOffset] = useState<{ x: number; y: number } | null>(null);
+  const [audioBlocked, setAudioBlocked] = useState(false);
 
   const supportsSinkId =
     typeof HTMLMediaElement !== 'undefined' &&
@@ -114,7 +115,12 @@ export function CallOverlay({
       el.srcObject = remoteStream;
     }
     if (remoteStream) {
-      void el.play().catch(() => undefined);
+      void el
+        .play()
+        .then(() => setAudioBlocked(false))
+        .catch(() => setAudioBlocked(true));
+    } else {
+      setAudioBlocked(false);
     }
     if (supportsSinkId && selectedAudioOut && el.setSinkId) {
       void el.setSinkId(selectedAudioOut).catch(() => undefined);
@@ -327,6 +333,23 @@ export function CallOverlay({
                   <Lock className="h-3 w-3 text-teal-400" aria-hidden="true" />
                   <span>End-to-end encrypted</span>
                 </div>
+              )}
+
+              {audioBlocked && callState === 'CONNECTED' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const el = remoteAudioRef.current;
+                    if (!el) return;
+                    void el
+                      .play()
+                      .then(() => setAudioBlocked(false))
+                      .catch(() => undefined);
+                  }}
+                  className="mt-4 rounded-full bg-teal-500/20 border border-teal-400/40 px-4 py-1.5 text-[12.5px] font-medium text-teal-200 hover:bg-teal-500/30 transition-colors"
+                >
+                  Tap to enable call audio
+                </button>
               )}
 
               {stats.audioOnlyFallbackActive && callType === 'video' && (

@@ -1,4 +1,4 @@
-import { ArrowRight, KeyRound, Link2, Lock, MessageSquare, ShieldCheck, Trash2 } from 'lucide-react';
+import { ArrowRight, Download, KeyRound, Link2, Lock, MessageSquare, ShieldCheck, Trash2 } from 'lucide-react';
 import type { ThemeMode } from '../../types/chat';
 import { BrandLogo } from '../ui/BrandLogo';
 import { Button } from '../ui/Button';
@@ -7,7 +7,9 @@ import { ChatPreview } from './ChatPreview';
 
 interface LandingPageProps {
   theme: ThemeMode;
+  showInstallButton: boolean;
   onToggleTheme: () => void;
+  onInstallApp: () => void;
   onCreateRoom: () => void;
   onOpenJoin: () => void;
 }
@@ -59,7 +61,9 @@ const SECURITY_POINTS = [
 
 export function LandingPage({
   theme,
+  showInstallButton,
   onToggleTheme,
+  onInstallApp,
   onCreateRoom,
   onOpenJoin,
 }: LandingPageProps) {
@@ -94,7 +98,19 @@ export function LandingPage({
             </a>
           </nav>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5 sm:gap-2">
+            {showInstallButton && (
+              <button
+                type="button"
+                onClick={onInstallApp}
+                aria-label="Install GhostChat mobile app"
+                title="Install App"
+                className="h-9 px-2.5 sm:px-3 inline-flex items-center justify-center gap-1.5 rounded-lg border border-[var(--border)] bg-[var(--bg-surface-subtle)] text-[13px] font-medium text-[var(--text-primary)] hover:bg-[var(--bg-surface-hover)] transition-colors"
+              >
+                <Download className="h-4 w-4 text-[var(--accent)]" aria-hidden="true" />
+                <span className="hidden sm:inline">Install App</span>
+              </button>
+            )}
             <ThemeToggle theme={theme} onToggle={onToggleTheme} />
             <Button size="sm" onClick={onCreateRoom}>
               <span className="hidden sm:inline">Create Private Chat</span>

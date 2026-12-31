@@ -62,7 +62,6 @@ export interface ChatMessage {
 export interface SessionInfo {
   roomId: string;
   keyString: string;
-  fingerprint: string;
   createdAt: number;
   isCreator: boolean;
   inviteUrl: string;

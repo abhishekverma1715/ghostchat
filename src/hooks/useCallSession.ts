@@ -40,7 +40,6 @@ const EMPTY_STATS: CallStatsSnapshot = {
   rttMs: null,
   packetLossPct: null,
   bitrateKbps: null,
-  audioOnlyFallbackActive: false,
 };
 
 function devLog(stage: string, detail?: string): void {
@@ -537,7 +536,6 @@ export function useCallSession({
             rttMs,
             packetLossPct,
             bitrateKbps,
-            audioOnlyFallbackActive: false,
           });
         })
         .catch(() => undefined);
@@ -1297,7 +1295,6 @@ export function useCallSession({
     facingMode,
     elapsedMs,
     stats,
-    safetyCode: null as string | null,
     dtlsVerified,
     minimized,
     devices,

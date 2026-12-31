@@ -38,7 +38,6 @@ export interface CallStatsSnapshot {
   rttMs: number | null;
   packetLossPct: number | null;
   bitrateKbps: number | null;
-  audioOnlyFallbackActive: boolean;
 }
 
 export interface MediaDeviceOption {

@@ -51,7 +51,6 @@ interface CallControlsProps {
   facingMode: 'user' | 'environment';
   elapsedMs: number;
   stats: CallStatsSnapshot;
-  safetyCode: string | null;
   dtlsVerified: boolean;
   minimized: boolean;
   devices: MediaDeviceOption[];
@@ -195,8 +194,6 @@ export function ChatLayout({
         onImageError(err instanceof Error ? err.message : 'Could not process image.')
       );
   };
-  const canStartCall =
-    !session.demoMode && Boolean(peer?.online) && peerCount === 1 && call.callState === 'IDLE';
   const hasCallOverlay =
     call.callState !== 'IDLE' && call.callState !== 'INCOMING';
   const showActiveBar = hasCallOverlay && call.minimized;
@@ -296,7 +293,6 @@ export function ChatLayout({
           connectionState={connectionState}
           relayStatus={relayStatus}
           peerTyping={peerTyping}
-          canStartCall={canStartCall}
           inActiveCall={hasCallOverlay}
           onStartCall={(type) => {
             if (hasCallOverlay) {
@@ -388,7 +384,6 @@ export function ChatLayout({
         facingMode={call.facingMode}
         elapsedMs={call.elapsedMs}
         stats={call.stats}
-        safetyCode={call.safetyCode}
         dtlsVerified={call.dtlsVerified}
         maximumPrivacyMode={call.maximumPrivacyMode}
         devices={call.devices}

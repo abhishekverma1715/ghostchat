@@ -56,17 +56,6 @@ export async function importRoomKey(keyString: string): Promise<CryptoKey> {
   ]);
 }
 
-export async function computeKeyFingerprint(keyString: string): Promise<string> {
-  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(`ghostchat:${keyString}`));
-  const bytes = new Uint8Array(digest);
-  const groups: string[] = [];
-  for (let i = 0; i < 8; i += 2) {
-    const pair = bytes[i].toString(16).padStart(2, '0') + bytes[i + 1].toString(16).padStart(2, '0');
-    groups.push(pair.toUpperCase());
-  }
-  return groups.join(' · ');
-}
-
 /**
  * Derives an opaque, unguessable relay topic from roomId + room key.
  * Relays never learn the room ID or encryption key.

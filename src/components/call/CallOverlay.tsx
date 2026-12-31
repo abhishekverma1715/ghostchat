@@ -42,7 +42,6 @@ interface CallOverlayProps {
   facingMode: 'user' | 'environment';
   elapsedMs: number;
   stats: CallStatsSnapshot;
-  safetyCode: string | null;
   dtlsVerified: boolean;
   maximumPrivacyMode: boolean;
   devices: MediaDeviceOption[];
@@ -73,7 +72,6 @@ export function CallOverlay({
   facingMode,
   elapsedMs,
   stats,
-  safetyCode,
   dtlsVerified,
   maximumPrivacyMode,
   devices,
@@ -282,7 +280,7 @@ export function CallOverlay({
                   <span>{label}</span>
                   {dtlsVerified && (
                     <span
-                      title={safetyCode ? `Session verified (${safetyCode})` : 'DTLS-SRTP encrypted call'}
+                      title="DTLS-SRTP encrypted call"
                       className="inline-flex items-center gap-1 text-teal-300 text-[11.5px]"
                     >
                       <Lock className="h-3 w-3 shrink-0" aria-hidden="true" />
@@ -327,7 +325,7 @@ export function CallOverlay({
 
               {dtlsVerified && (
                 <div
-                  title={safetyCode ? `Session verified (${safetyCode})` : 'DTLS-SRTP encrypted'}
+                  title="DTLS-SRTP encrypted"
                   className="mt-4 inline-flex items-center gap-1.5 rounded-full bg-white/8 border border-white/12 px-3 py-1 text-[11.5px] text-white/80"
                 >
                   <Lock className="h-3 w-3 text-teal-400" aria-hidden="true" />
@@ -350,12 +348,6 @@ export function CallOverlay({
                 >
                   Tap to enable call audio
                 </button>
-              )}
-
-              {stats.audioOnlyFallbackActive && callType === 'video' && (
-                <p className="mt-3 text-[12px] text-amber-300/90 max-w-xs">
-                  Weak network detected — video bitrate lowered automatically for smoother audio.
-                </p>
               )}
             </div>
           )}

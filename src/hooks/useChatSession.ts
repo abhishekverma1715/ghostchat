@@ -15,7 +15,6 @@ import type {
 } from '../types/chat';
 import { isValidImageAttachment } from '../lib/image';
 import {
-  computeKeyFingerprint,
   generateId,
   generateRoomCode,
   generateRoomKey,
@@ -31,6 +30,7 @@ const HELLO_RETRY_INTERVAL_MS = 3000;
 const HELLO_ACK_COOLDOWN_MS = 4000;
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const PEER_STALE_TIMEOUT_MS = 45_000;
+const PEER_PRUNE_TIMEOUT_MS = 90_000;
 const MAX_MESSAGE_LENGTH = 8000;
 
 function toggleReactionList(
@@ -131,7 +131,11 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
 
   const syncPrimaryPeer = useCallback(() => {
     const map = peersMapRef.current;
-    setPeerCount(map.size);
+    let onlineCount = 0;
+    map.forEach((p) => {
+      if (p.online) onlineCount += 1;
+    });
+    setPeerCount(onlineCount);
     if (map.size === 0) {
       primaryPeerIdRef.current = null;
       setPeer(null);
@@ -410,9 +414,6 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
       teardownConnections();
       const myGen = sessionGenRef.current;
 
-      const fingerprint = await computeKeyFingerprint(options.keyString);
-      if (sessionGenRef.current !== myGen) return;
-
       const localParticipant = createParticipant(options.displayName);
       const inviteUrl = buildInviteUrl(options.roomId, options.keyString);
 
@@ -423,7 +424,6 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
       const nextSession: SessionInfo = {
         roomId: options.roomId,
         keyString: options.keyString,
-        fingerprint,
         createdAt: Date.now(),
         isCreator: options.isCreator,
         inviteUrl,
@@ -495,7 +495,12 @@ export function useChatSession({ onNotify }: UseChatSessionOptions) {
         let changed = false;
         const now = Date.now();
         peersMapRef.current.forEach((p, id) => {
-          if (p.online && now - p.lastSeen > PEER_STALE_TIMEOUT_MS) {
+          const age = now - p.lastSeen;
+          if (!p.online && age > PEER_PRUNE_TIMEOUT_MS) {
+            // Prune closed/reloaded ghost tabs so peerCount stays accurate for calling
+            peersMapRef.current.delete(id);
+            changed = true;
+          } else if (p.online && age > PEER_STALE_TIMEOUT_MS) {
             peersMapRef.current.set(id, { ...p, online: false });
             changed = true;
           }

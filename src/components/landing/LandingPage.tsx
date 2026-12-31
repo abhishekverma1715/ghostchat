@@ -51,9 +51,9 @@ const SECURITY_POINTS = [
   },
   {
     icon: ShieldCheck,
-    title: 'Key Fingerprint Verification',
+    title: 'Private Encrypted Calling',
     description:
-      'Both participants receive a short SHA-256 verification code in the sidebar to confirm they share the exact same key.',
+      'Every audio and video call derives its own isolated room and secret via HKDF-SHA256 with WebRTC DTLS-SRTP media encryption.',
   },
 ];
 

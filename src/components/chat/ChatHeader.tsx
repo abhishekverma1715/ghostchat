@@ -10,7 +10,6 @@ interface ChatHeaderProps {
   connectionState: ConnectionState;
   relayStatus: RelayStatus;
   peerTyping: boolean;
-  canStartCall: boolean;
   inActiveCall: boolean;
   onStartCall: (type: CallType) => void;
   onOpenInfo: () => void;
@@ -24,7 +23,6 @@ export function ChatHeader({
   connectionState,
   relayStatus,
   peerTyping,
-  canStartCall,
   inActiveCall,
   onStartCall,
   onOpenInfo,
@@ -93,33 +91,19 @@ export function ChatHeader({
           <>
             <button
               type="button"
-              disabled={!canStartCall && !inActiveCall}
               onClick={() => onStartCall('audio')}
               aria-label="Start encrypted audio call"
-              title={
-                inActiveCall
-                  ? 'Call active'
-                  : canStartCall
-                    ? 'Audio call'
-                    : 'Calls require exactly two online participants'
-              }
-              className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors disabled:opacity-40"
+              title={inActiveCall ? 'Return to active call' : 'Audio call'}
+              className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors"
             >
               <Phone className="h-[17px] w-[17px]" aria-hidden="true" />
             </button>
             <button
               type="button"
-              disabled={!canStartCall && !inActiveCall}
               onClick={() => onStartCall('video')}
               aria-label="Start encrypted video call"
-              title={
-                inActiveCall
-                  ? 'Call active'
-                  : canStartCall
-                    ? 'Video call'
-                    : 'Calls require exactly two online participants'
-              }
-              className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors disabled:opacity-40"
+              title={inActiveCall ? 'Return to active call' : 'Video call'}
+              className="h-9 w-9 inline-flex items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--accent)] hover:bg-[var(--accent-soft)] transition-colors"
             >
               <Video className="h-[18px] w-[18px]" aria-hidden="true" />
             </button>

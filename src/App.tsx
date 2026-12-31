@@ -122,7 +122,6 @@ export function App() {
             facingMode: call.facingMode,
             elapsedMs: call.elapsedMs,
             stats: call.stats,
-            safetyCode: call.safetyCode,
             dtlsVerified: call.dtlsVerified,
             minimized: call.minimized,
             devices: call.devices,
